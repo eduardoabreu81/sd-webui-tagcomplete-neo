@@ -4,7 +4,7 @@
 
 [![Forge Neo](https://img.shields.io/badge/Forge-Neo-blue)](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo)
 [![Gradio](https://img.shields.io/badge/Gradio-4.39.0+-orange)](https://gradio.app/)
-[![Version](https://img.shields.io/badge/Version-0.5.4-brightgreen)](https://github.com/eduardoabreu81/sd-webui-tagcomplete-neo)
+[![Version](https://img.shields.io/badge/Version-0.5.5-brightgreen)](https://github.com/eduardoabreu81/sd-webui-tagcomplete-neo)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 > **Extension for [Stable Diffusion WebUI Forge - Neo](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo)**
@@ -32,6 +32,10 @@ Fork of [a1111-sd-webui-tagcomplete](https://github.com/DominikDoom/a1111-sd-web
 ---
 
 ## 🆕 What's New
+
+### v0.5.5 - Forge Neo's New Presets
+
+- **LoRA filter and ANIMA prefix follow the UI preset again** - on a Forge Neo with the [presets update](https://github.com/Haoming02/sd-webui-forge-classic/pull/1680), the preset list shows names such as *Z-Image-Turbo* instead of *zit*, which turned the architecture filter off and the ANIMA artist prefix to its fallback; both now read the preset's model, presets of your own from the **Preset Editor** included
 
 ### v0.5.4: Clicking a suggestion while editing a tag
 
@@ -61,6 +65,10 @@ Fork of [a1111-sd-webui-tagcomplete](https://github.com/DominikDoom/a1111-sd-web
 ---
 
 ## 📖 Changelog
+
+### v0.5.5 - Forge Neo's New Presets
+
+- **LoRA filter and ANIMA prefix follow the UI preset again** - on a Forge Neo with the [presets update](https://github.com/Haoming02/sd-webui-forge-classic/pull/1680), the preset list shows names such as *Z-Image-Turbo* instead of *zit*, which turned the architecture filter off and the ANIMA artist prefix to its fallback; both now read the preset's model, presets of your own from the **Preset Editor** included
 
 ### v0.5.4: Clicking a suggestion while editing a tag
 
