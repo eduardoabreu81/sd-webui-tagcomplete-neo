@@ -1836,6 +1836,9 @@ function addAutocompleteToArea(area) {
 
 // One-time setup, triggered from onUiUpdate
 async function setup() {
+    // Each UI preset's architecture by its name, for the LoRA filter and the ANIMA prefix (not awaited)
+    loadUiPresetArchs();
+
     // Load external files needed by completion extensions (parallel for speed)
     await processQueueParallel(QUEUE_FILE_LOAD, null);
 

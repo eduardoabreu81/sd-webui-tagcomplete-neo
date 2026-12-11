@@ -24,6 +24,7 @@ from scripts.model_keyword_support import (get_lora_simple_hash,
                                            write_model_keyword_path)
 from scripts.shared_paths import *
 from scripts.lora_arch import CLASSIFIER_VERSION, classify, read_safetensors_header, user_label
+from scripts.preset_arch import preset_archs
 
 try:
     try:
@@ -751,7 +752,7 @@ def on_ui_settings():
         "tac_modelKeywordLocation": shared.OptionInfo("Start of prompt", "Where to insert the trigger keyword", gr.Dropdown, lambda: {"choices": ["Start of prompt","End of prompt","Before LORA/LyCO","After LORA/LyCO"]}).info("Only relevant if the above option is enabled"),
         "tac_modelKeywordCivitai": shared.OptionInfo(False, "Fetch trigger words from CivitAI if not found in local .json").info("Calls GET /api/v1/model-versions/by-hash/{sha256} — result cached in .json sidecar, re-fetched only when the file changes"),
         "tac_civitaiApiKey": shared.OptionInfo("", "CivitAI API key for trigger word lookups").info("Required for early-access models. Leave blank for public models. Get your key at civitai.com/user/account"),
-        "tac_animaArtistPrefix": shared.OptionInfo("Off", "Auto-prefix Danbooru artist tags with '@' for ANIMA-based checkpoints", gr.Dropdown, lambda: {"choices": ["Off", "Auto"]}).info("Auto prepends '@' to Danbooru artist-category (category 1) tags on insertion while the UI Preset is 'anima', matching ANIMA's tag convention. Without a UI Preset it checks the checkpoint's CivitAI base model instead (cached by hash), reusing the CivitAI API key above."),
+        "tac_animaArtistPrefix": shared.OptionInfo("Off", "Auto-prefix Danbooru artist tags with '@' for ANIMA-based checkpoints", gr.Dropdown, lambda: {"choices": ["Off", "Auto"]}).info("Auto prepends '@' to Danbooru artist-category (category 1) tags on insertion while the UI Preset is an ANIMA one (the Anima preset, or any preset of the anima architecture made in Forge Neo's Preset Editor), matching ANIMA's tag convention. Without a UI Preset it checks the checkpoint's CivitAI base model instead (cached by hash), reusing the CivitAI API key above."),
         # Prompt helper settings
         "tac_dimUsedTags": shared.OptionInfo(True, "Dim results the prompt already contains").info("shown next to the 🔁 marker"),
         "tac_selectUsedTag": shared.OptionInfo(True, "Choosing a tag the prompt already contains selects it instead of adding a duplicate").info("the partly typed word is removed"),
@@ -1087,6 +1088,16 @@ def api_tac(_: gr.Blocks, app: FastAPI):
         except Exception as e:
             print(f"[Tag Autocomplete Neo] CivitAI checkpoint base model lookup failed: {e}")
             return Response(status_code=500)
+
+    @app.get("/tacapi/v1/preset-archs")
+    async def get_preset_archs():
+        """Each UI preset's architecture by its name, for the LoRA architecture filter and
+        the ANIMA artist prefix; empty before Forge Neo's preset rewrite (see preset_arch.py)."""
+        try:
+            return JSONResponse(preset_archs())
+        except Exception as e:
+            print(f"[Tag Autocomplete Neo] Could not list the UI presets' architectures: {e}")
+            return JSONResponse({})
 
     @app.get("/tacapi/v1/lora-cached-hash/{lora_name}")
     async def get_lora_cached_hash(lora_name: str):

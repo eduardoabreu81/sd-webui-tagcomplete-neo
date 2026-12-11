@@ -25,6 +25,11 @@ var currentModelHash = "";
 var currentModelName = "";
 // Whether the current checkpoint was detected as ANIMA-based (for artist tag '@' prefixing)
 var currentModelIsAnima = false;
+// Each Forge Neo UI preset's architecture by the name its dropdown shows (tacapi/v1/preset-archs).
+// Empty on a Forge Neo from before the preset rewrite, where the dropdown shows the architecture.
+var uiPresetArchs = {};
+// Preset names already looked up again because the map above did not have them
+const uiPresetArchsAsked = new Set();
 
 // Current results
 var results = [];

@@ -381,9 +381,43 @@ function updateModelName() {
     }
 }
 
-// Forge Neo's UI preset in lowercase, or null if the page has no preset dropdown.
+// Forge Neo's UI preset as its dropdown shows it, or null if the page has no preset dropdown.
+// Since Forge Neo's preset rewrite that is the preset's name ("Anima", "Z-Image-Turbo", or one
+// made in the Preset Editor); before it, the architecture itself ("anima", "zit").
+function currentUiPresetName() {
+    return gradioApp().querySelector("#forge_ui_preset input")?.value?.trim() || null;
+}
+
+// The architecture of the preset called `name`, in lowercase: from `archs` (name -> architecture),
+// or the name itself when `archs` does not have it (an older Forge Neo, or the map did not load).
+function uiPresetArch(name, archs) {
+    if (!name) return null;
+    const arch = archs && Object.hasOwn(archs, name) ? archs[name] : name;
+    return String(arch).trim().toLowerCase() || null;
+}
+
+// Loads uiPresetArchs. With a name, only once for that name: a preset the map does not have yet.
+async function loadUiPresetArchs(name = null) {
+    if (name !== null) {
+        if (uiPresetArchsAsked.has(name)) return;
+        uiPresetArchsAsked.add(name);
+    }
+    try {
+        const data = await fetchTacAPI("tacapi/v1/preset-archs", true, false);
+        if (data && typeof data === "object" && !Array.isArray(data)) uiPresetArchs = data;
+    } catch (e) {
+        console.warn("[TAC] Could not load the UI presets' architectures:", e);
+    }
+}
+
+// The architecture of Forge Neo's UI preset in lowercase ("anima", "zit"), or null if the page
+// has no preset dropdown.
 function currentUiPreset() {
-    return gradioApp().querySelector("#forge_ui_preset input")?.value?.trim().toLowerCase() || null;
+    const name = currentUiPresetName();
+    // A name the map lacks while it has others: a preset added since it was loaded. On an older
+    // Forge Neo the map stays empty and the name is the architecture.
+    if (name && Object.keys(uiPresetArchs).length && !Object.hasOwn(uiPresetArchs, name)) loadUiPresetArchs(name);
+    return uiPresetArch(name, uiPresetArchs);
 }
 
 // Whether artist tags should get ANIMA's '@' prefix. The UI preset decides when it exists:

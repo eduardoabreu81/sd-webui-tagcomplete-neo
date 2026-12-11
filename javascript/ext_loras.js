@@ -2,14 +2,16 @@ const LORA_REGEX = /<(?!e:|h:|c:)[^,> ]*>?/g;
 const LORA_TRIGGER = () => TAC_CFG.useLoras && tagword.match(LORA_REGEX);
 
 // Architecture labels scripts/lora_arch.py can assign (lora_arch.LABELS); keep the two in step.
-// A UI preset outside this list turns the architecture filter off instead of hiding every LoRA.
+// A UI preset whose architecture is outside this list turns the architecture filter off instead of
+// hiding every LoRA.
 const LORA_ARCH_LABELS = new Set([
     "sd", "xl", "flux", "klein", "qwen", "qwen21", "lumina", "zit", "wan", "anima", "ernie", "pid",
     "krea", "moss", "fibo2", "flux3", "h3", "ideogram4", "yue2",
 ]);
 const LORA_ARCH_SEPARATOR = " " + String.fromCharCode(0xb7) + " ";
 
-// Forge Neo's UI preset, when the architecture filter can use it; null turns the filter off.
+// The architecture of Forge Neo's UI preset (not its name: see currentUiPreset), when the
+// architecture filter can use it; null turns the filter off.
 function currentLoraArchPreset() {
     if (!TAC_CFG.loraArchFilter || TAC_CFG.loraArchFilter === "Off") return null;
     const value = currentUiPreset();
