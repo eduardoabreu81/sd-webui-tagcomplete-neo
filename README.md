@@ -263,7 +263,7 @@ Fork of [a1111-sd-webui-tagcomplete](https://github.com/DominikDoom/a1111-sd-web
 ### ➕ Extra Networks
 
 - **LoRA and LyCORIS autocomplete** triggered by `<`
-- **Model-aware LoRA list** — LoRAs made for the current UI Preset come first ⭐
+- **Model-aware LoRA list** — LoRAs made for the current UI Preset's architecture come first, also with presets you add or rename in Forge Neo's **Preset Editor** (Settings > System) ⭐
 - **Embedding autocomplete** triggered by `<e:`
 - **Thumbnail preview** in the completion popup
 - **Correct alias insertion** — uses the same identifier Forge Neo expects (`ss_output_name` or filename, respecting your Extra Networks setting) so tokens never blink ⭐
