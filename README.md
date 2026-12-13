@@ -118,13 +118,16 @@ Full version history: [Changelog](https://github.com/eduardoabreu81/sd-webui-tag
 ### v0.5.4: Clicking a suggestion while editing a tag ✅
 - A click always inserts, and multi-word tags replace every typed word ✅
 
-### v0.6.0 — Tag data & relevance (planned)
+### v0.6.0: Live Tag Colorizer ✅
+- The prompt itself colored by tag type, live, in txt2img and img2img ✅
+
+### v0.7.0 — Tag data & relevance (planned)
 - Update Danbooru and e621 tag lists with current data
 - Better tag coverage for Pony / NoobAI / Illustrious models
 - Sort suggestions by relevance to tags already in the prompt
 - Use multiple tag list files simultaneously
 
-### v0.7.0 — Smart matching (planned)
+### v0.8.0 — Smart matching (planned)
 - Fuzzy matching (e.g. `detco` → `detached_collar`)
 - Auto-switch tag list based on the loaded model
 
@@ -148,6 +151,13 @@ Full version history: [Changelog](https://github.com/eduardoabreu81/sd-webui-tag
 - **Tags with spaces** — `long hai` finds `long_hair` ⭐
 - **Prompt helpers** — dims tags already in the prompt, reuses them instead of adding duplicates, and tidies commas with Alt+Shift+F or on blur ⭐
 - **Status indicator** — colored dot in the toolbar shows when the extension is loading, ready, or in error state ⭐
+
+### 🎨 Live Tag Colorizer ⭐
+
+- **The prompt colored as you type** — Danbooru tags in the colors of their category, LoRAs, embeddings and `__wildcards__` in their own color, in the positive and negative prompts of txt2img and img2img
+- **Your color map** — the same colors as the suggestions (Tag Autocomplete > color map); the wildcard color is its own setting
+- **Anima artists** — a leading `@` is colored by the category of the tag after it
+- **Off by default** — turn it on in Settings > Tag Autocomplete > Live Tag Colorizer, then Reload UI. Also part of [Prompt Studio Neo](https://github.com/eduardoabreu81/sd-webui-prompt-studio-neo)
 
 ### ➕ Extra Networks
 
