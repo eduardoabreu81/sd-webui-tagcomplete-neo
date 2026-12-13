@@ -2048,3 +2048,12 @@ onUiUpdate(async () => {
     await setup();
     tacLoading = false;
 });
+
+// Gradio 6 (reForge) renders img2img and other tabs only when they are first opened, after setup():
+// the text areas that appeared since then get their autocomplete on the next UI update (it is added once per area)
+if (typeof onAfterUiUpdate === "function") {
+    onAfterUiUpdate(() => {
+        if (!TAC_CFG || tacLoading) return;
+        getTextAreas().forEach(area => addAutocompleteToArea(area));
+    });
+}

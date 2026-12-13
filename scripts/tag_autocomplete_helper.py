@@ -60,7 +60,9 @@ def get_embed_db(sd_model=None):
     textual inversion support (Anima, Chroma, Qwen, Lumina, Wan, etc.).
     """
     try:
-        forge_model = sd_model if sd_model is not None else sd_models.model_data.get_sd_model()
+        # the model already loaded, without loading one: on reForge and A1111 get_sd_model() loads the
+        # checkpoint when none is loaded yet, which would happen here while the scripts are imported
+        forge_model = sd_model if sd_model is not None else getattr(sd_models.model_data, "sd_model", None)
         if forge_model is None:
             return None
         for attr in EMBED_ENGINE_ATTRS:
