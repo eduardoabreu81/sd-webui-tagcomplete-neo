@@ -180,11 +180,32 @@
         hl.style.color = baseColor;
 
         function copyStyles() { const cs = getComputedStyle(ta); for (const p of COPY) hl.style[p] = cs[p]; hl.style.width = "100%"; hl.style.height = "auto"; }
+        // Size and place the backdrop from the textarea's fractional layout box. clientWidth,
+        // clientTop and offsetTop round to whole pixels: with display scaling (125% gives
+        // 0.8px borders) the text area is e.g. 831.6px while clientWidth says 832, so a word
+        // that lands in that 0.4px sliver stayed on the overlay's line but wrapped in the
+        // textarea, and every line after it drifted away from the real text and caret.
         function place() {
-            backdrop.style.top = (ta.offsetTop + ta.clientTop) + "px";
-            backdrop.style.left = (ta.offsetLeft + ta.clientLeft) + "px";
-            backdrop.style.width = ta.clientWidth + "px";
-            backdrop.style.height = ta.clientHeight + "px";
+            const cs = getComputedStyle(ta);
+            const px = (v) => parseFloat(v) || 0;
+            const bl = px(cs.borderLeftWidth), br = px(cs.borderRightWidth);
+            const bt = px(cs.borderTopWidth), bb = px(cs.borderBottomWidth);
+            let w = parseFloat(cs.width), h = parseFloat(cs.height);
+            if (!(w > 0) || !(h > 0)) return;     // not rendered (hidden tab): keep the last placement
+            if (cs.boxSizing !== "border-box") {
+                w += px(cs.paddingLeft) + px(cs.paddingRight) + bl + br;
+                h += px(cs.paddingTop) + px(cs.paddingBottom) + bt + bb;
+            }
+            // a visible scrollbar sits inside the border; anything under 1px is rounding, not a bar
+            let sbX = ta.offsetWidth - ta.clientWidth - bl - br; if (sbX < 1) sbX = 0;
+            let sbY = ta.offsetHeight - ta.clientHeight - bt - bb; if (sbY < 1) sbY = 0;
+            const tr = ta.getBoundingClientRect(), hr = host.getBoundingClientRect();
+            const k = (tr.width && w) ? tr.width / w : 1;   // CSS zoom/transform on an ancestor
+            const hcs = getComputedStyle(host);
+            backdrop.style.top = ((tr.top - hr.top) / k - px(hcs.borderTopWidth) + bt) + "px";
+            backdrop.style.left = ((tr.left - hr.left) / k - px(hcs.borderLeftWidth) + bl) + "px";
+            backdrop.style.width = (w - bl - br - sbX) + "px";
+            backdrop.style.height = (h - bt - bb - sbY) + "px";
         }
         function syncScroll() { hl.style.transform = "translate(" + (-ta.scrollLeft) + "px," + (-ta.scrollTop) + "px)"; }
         let raf = 0;
