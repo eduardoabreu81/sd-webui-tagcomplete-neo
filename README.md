@@ -3,11 +3,12 @@
 <img src=".github/banner.png" alt="TagComplete Neo"/>
 
 [![Forge Neo](https://img.shields.io/badge/Forge-Neo-blue)](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo)
-[![Gradio](https://img.shields.io/badge/Gradio-4.39.0+-orange)](https://gradio.app/)
+[![reForge](https://img.shields.io/badge/reForge-Gradio_6-blue)](https://github.com/Panchovix/stable-diffusion-webui-reForge)
+[![Gradio](https://img.shields.io/badge/Gradio-4.39+_%7C_6-orange)](https://gradio.app/)
 [![Version](https://img.shields.io/badge/Version-0.6.0-brightgreen)](https://github.com/eduardoabreu81/sd-webui-tagcomplete-neo)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-> **Extension for [Stable Diffusion WebUI Forge - Neo](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo)**
+> **Extension for [Stable Diffusion WebUI Forge - Neo](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo) and [reForge](https://github.com/Panchovix/stable-diffusion-webui-reForge)**
 
 </div>
 
@@ -15,7 +16,7 @@
 
 Tag autocompletion for Forge Neo — suggests Danbooru/e621 tags, LoRA/embedding names, wildcards, and chants as you type, with automatic trigger word injection and CivitAI lookup support.
 
-Fork of [a1111-sd-webui-tagcomplete](https://github.com/DominikDoom/a1111-sd-webui-tagcomplete) by [DominikDoom](https://github.com/DominikDoom), maintained here exclusively for Forge Neo. If you are not running Forge Neo, use the [original extension](https://github.com/DominikDoom/a1111-sd-webui-tagcomplete) instead.
+Fork of [a1111-sd-webui-tagcomplete](https://github.com/DominikDoom/a1111-sd-webui-tagcomplete) by [DominikDoom](https://github.com/DominikDoom), maintained here for Forge Neo and reForge. If you run neither, use the [original extension](https://github.com/DominikDoom/a1111-sd-webui-tagcomplete) instead.
 
 ---
 
@@ -188,12 +189,12 @@ Full version history: [Changelog](https://github.com/eduardoabreu81/sd-webui-tag
 
 ## 📦 Installation
 
-1. Open Forge Neo WebUI
+1. Open Forge Neo or reForge
 2. Go to **Extensions** → **Install from URL**
 3. Paste: `https://github.com/eduardoabreu81/sd-webui-tagcomplete-neo`
 4. Click **Install** and reload the WebUI
 
-> ⚠️ This extension requires **Forge Neo** running on **Python 3.11 or newer** (Forge Neo recommends 3.13). It will not work on Automatic1111 or Forge Classic.
+> ⚠️ This extension requires **[Forge Neo](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo)** or **[reForge](https://github.com/Panchovix/stable-diffusion-webui-reForge)**, on **Python 3.11 or newer** (Forge Neo recommends 3.13, reForge 3.12). It will not work on Automatic1111 or Forge Classic.
 
 ---
 
