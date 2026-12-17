@@ -36,12 +36,18 @@ function parseCSV(str) {
     return arr;
 }
 
+// Gradio 6 serves files under its API prefix ("gradio_api/file="), Gradio 4 at the root ("file=")
+function fileRoute() {
+    const prefix = (window.gradio_config?.api_prefix ?? "").replace(/^\/+|\/+$/g, "");
+    return prefix ? `${prefix}/file=` : "file=";
+}
+
 // Load file
 async function readFile(filePath, json = false, cache = false) {
     if (!cache)
         filePath += `?${new Date().getTime()}`;
 
-    let response = await fetch(`file=${filePath}`);
+    let response = await fetch(`${fileRoute()}${filePath}`);
 
     if (response.status != 200) {
         console.error(`Error loading file "${filePath}": ` + response.status, response.statusText);
