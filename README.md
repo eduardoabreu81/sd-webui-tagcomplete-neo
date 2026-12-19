@@ -5,7 +5,7 @@
 [![Forge Neo](https://img.shields.io/badge/Forge-Neo-blue)](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo)
 [![reForge](https://img.shields.io/badge/reForge-Gradio_6-blue)](https://github.com/Panchovix/stable-diffusion-webui-reForge)
 [![Gradio](https://img.shields.io/badge/Gradio-4.39+_%7C_6-orange)](https://gradio.app/)
-[![Version](https://img.shields.io/badge/Version-0.6.1-brightgreen)](https://github.com/eduardoabreu81/sd-webui-tagcomplete-neo)
+[![Version](https://img.shields.io/badge/Version-0.6.2-brightgreen)](https://github.com/eduardoabreu81/sd-webui-tagcomplete-neo)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 > **Extension for [Stable Diffusion WebUI Forge - Neo](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo) and [reForge](https://github.com/Panchovix/stable-diffusion-webui-reForge)**
@@ -31,6 +31,11 @@ Fork of [a1111-sd-webui-tagcomplete](https://github.com/DominikDoom/a1111-sd-web
 ---
 
 ## 🆕 What's New
+
+### v0.6.2 - LoRAs From Every LoRA Folder
+
+- **LoRAs kept outside `models/Lora` show up in the autocomplete** - LoRAs in the folders of `--lora-dirs`, and the ones Forge Neo shares with ComfyUI or A1111 through `--forge-ref-comfy-home`, `--forge-ref-comfy-yaml` or `--forge-ref-a1111-home`, were missing from the list. Every LoRA folder is now searched, in the same order Forge uses, and the preview thumbnails, the info `.json` and the trigger words come from those folders too ([#10](https://github.com/eduardoabreu81/sd-webui-tagcomplete-neo/issues/10), thanks to [@Cyril-lab1](https://github.com/Cyril-lab1))
+- **LoRA autocomplete works on reForge** - reForge keeps its LoRA folders as a list, and the extension found no LoRA there at all. It now reads reForge's own folder list, including the extra LoRA folders set in its settings.
 
 ### v0.6.1 - Colorizer Stays In Line
 
