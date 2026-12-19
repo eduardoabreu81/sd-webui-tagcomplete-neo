@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 from modules import scripts, shared
@@ -18,13 +19,47 @@ EMB_PATH = Path(shared.cmd_opts.embeddings_dir).absolute()
 # Hypernetworks are removed in Forge Neo — always None
 HYP_PATH = None
 
-# LoRA and LyCORIS share one directory in Forge Neo
-try:
-    LORA_PATH = Path(shared.cmd_opts.lora_dir).absolute()
-except (AttributeError, TypeError):
-    LORA_PATH = None
+def _lora_dirs():
+    """Every folder the WebUI loads LoRAs from, in the WebUI's own order.
 
-# LyCORIS is unified with LoRA in Forge Neo
+    Forge Neo: --lora-dir (models/Lora) plus every --lora-dirs entry, which is
+    also where --forge-ref-a1111-home, --forge-ref-comfy-home and
+    --forge-ref-comfy-yaml put their folders. reForge: its model_dirs module,
+    where --lora-dir is a list. Other WebUIs: --lora-dir alone.
+    """
+    dirs = None
+    try:
+        from modules import model_dirs  # reForge
+        dirs = list(model_dirs.lora_dirs())
+    except Exception:
+        dirs = None
+    if dirs is None:
+        opts = shared.cmd_opts
+        main = getattr(opts, "lora_dir", None)
+        main = list(main) if isinstance(main, (list, tuple)) else [main]
+        dirs = [*main, *(getattr(opts, "lora_dirs", None) or [])]
+
+    roots, seen = [], set()
+    for d in dirs:
+        if not d:
+            continue
+        try:
+            root = Path(d).absolute()
+            key = os.path.normcase(os.path.realpath(root))
+        except (TypeError, ValueError, OSError):
+            continue
+        if key not in seen:
+            seen.add(key)
+            roots.append(root)
+    return roots
+
+
+# LoRA and LyCORIS share the same folders in Forge Neo
+LORA_PATHS = _lora_dirs()
+LYCO_PATHS = LORA_PATHS
+
+# First LoRA folder, kept for code that expects a single path
+LORA_PATH = LORA_PATHS[0] if LORA_PATHS else None
 LYCO_PATH = LORA_PATH
 
 # Wildcards directory (Forge Neo: scripts/wildcards/ under webui root)

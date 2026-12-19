@@ -4,6 +4,7 @@
 import glob
 import importlib
 import json
+import os
 import sqlite3
 import sys
 import urllib.parse
@@ -397,7 +398,7 @@ except Exception:
     pass
 
 
-def _build_alias_map(base_path: Path) -> dict:
+def _build_alias_map(roots) -> dict:
     """Build an {absolute_path: alias} map from lora.available_loras.
     Returns an empty dict when the module is unavailable or no model has been
     loaded yet (available_loras is still empty at startup)."""
@@ -407,7 +408,7 @@ def _build_alias_map(base_path: Path) -> dict:
         return {
             Path(model.filename).absolute(): model.get_alias()
             for model in _lora_module.available_loras.values()
-            if Path(model.filename).absolute().is_relative_to(base_path)
+            if any(Path(model.filename).absolute().is_relative_to(r) for r in roots)
         }
     except Exception:
         return {}
@@ -420,35 +421,60 @@ def _show_hidden_models() -> bool:
     return bool(getattr(shared.opts, "list_hidden_files", True))
 
 
-def _scan_models(base_path: Path):
-    """Returns a list of (path, alias_or_None) tuples for all model files.
+def _scan_models(roots):
+    """Returns a list of (path, alias_or_None, root) tuples for all model files
+    in every folder of roots (Forge Neo's --lora-dir plus each --lora-dirs).
     Always uses a filesystem scan so files appear even before a model is loaded.
     When lora.available_loras is populated the alias already respects the user's
     'lora_preferred_name' setting; otherwise None is returned and _model_rows()
     resolves via safetensors header or filename stem."""
-    alias_map = _build_alias_map(base_path)
-    paths = [
-        Path(m)
+    roots = [r for r in (roots or []) if r is not None and r.exists()]
+    alias_map = _build_alias_map(roots)
+    results, seen = [], set()
+    for root in roots:
         for m in glob.glob(
-            base_path.joinpath("**/*").as_posix(),
+            root.joinpath("**/*").as_posix(),
             recursive=True,
             include_hidden=_show_hidden_models(),
-        )
-    ]
-    valid = [
-        mf
-        for mf in paths
-        if mf.suffix in {".safetensors", ".ckpt", ".pt"} and mf.is_file()
-    ]
-    return [(mf, alias_map.get(mf.absolute())) for mf in valid]
+        ):
+            mf = Path(m)
+            if mf.suffix not in {".safetensors", ".ckpt", ".pt"} or not mf.is_file():
+                continue
+            # A folder inside another listed folder, or a link to it, must not
+            # list the same file twice.
+            key = os.path.normcase(os.path.realpath(mf))
+            if key in seen:
+                continue
+            seen.add(key)
+            results.append((mf, alias_map.get(mf.absolute()), root))
+    return results
 
 
 def _get_lora():
-    return _scan_models(LORA_PATH)
+    return _scan_models(LORA_PATHS)
 
 
 def _get_lyco():
-    return _scan_models(LYCO_PATH)
+    return _scan_models(LYCO_PATHS)
+
+
+def _find_model_files(roots, name: str, suffixes) -> list:
+    """Files named name.<ext> (ext in suffixes) anywhere under the first folder
+    of roots that holds one, searched in the WebUI's own folder order."""
+    for root in roots or []:
+        if root is None or not root.exists():
+            continue
+        found = [
+            p for p in glob.glob(
+                root.as_posix() + f"/**/{glob.escape(name)}.*",
+                recursive=True,
+                include_hidden=_show_hidden_models(),
+            )
+            if Path(p).suffix in suffixes and Path(p).is_file()
+        ]
+        if found:
+            return found
+    return []
 
 
 def is_visible(p: Path, base_path: Path) -> bool:
@@ -457,7 +483,7 @@ def is_visible(p: Path, base_path: Path) -> bool:
     return not any(part.startswith('.') for part in p.relative_to(base_path).parts)
 
 
-def _model_rows(entries, base_path: Path):
+def _model_rows(entries):
     """Build CSV rows: "rel/path/name.ext","sort_key",hash,"alias","arch"
 
     The alias column is what the frontend inserts into <lora:ALIAS:weight>.
@@ -472,6 +498,9 @@ def _model_rows(entries, base_path: Path):
 
     .pt and .ckpt files take part in the alias rule (Forge counts them too)
     but get no row: they are never suggested, and must be typed by hand.
+
+    entries come from _scan_models(): (path, alias_or_None, root), and the
+    path column is relative to the file's own LoRA folder.
     """
     sort_method = getattr(shared.opts, "tac_modelSortOrder", "Name")
     sorter = sort_criteria.get(sort_method, sort_criteria["Name"])
@@ -480,8 +509,8 @@ def _model_rows(entries, base_path: Path):
     seen = {}
 
     models = []
-    for m, provided_alias in entries:
-        if not m.exists() or not m.is_file() or not is_visible(m, base_path):
+    for m, provided_alias, root in entries:
+        if not m.exists() or not m.is_file() or not is_visible(m, root):
             continue
         if m.suffix == ".safetensors":
             output_name, arch = _safetensors_info(m, cache, seen)
@@ -503,7 +532,7 @@ def _model_rows(entries, base_path: Path):
             alias = provided_alias
         else:
             alias = output_name or m.stem
-        models.append((m, alias, arch))
+        models.append((m, alias, arch, root))
 
     if seen != cache:
         _save_lora_arch_cache(seen)
@@ -511,18 +540,18 @@ def _model_rows(entries, base_path: Path):
     # Same rule as Forge Neo's forbidden_network_aliases: a name that refers to
     # more than one file (as a stem or as an alias) cannot be used as an alias.
     owners = {}
-    for i, (m, alias, _) in enumerate(models):
+    for i, (m, alias, _, _) in enumerate(models):
         for key in {m.stem.lower(), alias.lower()}:
             owners.setdefault(key, set()).add(i)
     forbidden = {"none", "addams"}
 
     results = []
-    for i, (m, alias, arch) in enumerate(models):
+    for i, (m, alias, arch, root) in enumerate(models):
         if m.suffix != ".safetensors":
             continue
         if alias.lower() in forbidden or len(owners[alias.lower()]) > 1:
             alias = m.stem
-        name = m.relative_to(base_path).as_posix()
+        name = m.relative_to(root).as_posix()
         hash_val = get_lora_simple_hash(m) if model_keyword_installed else ""
         sort_key = sorter(m, name, True)
         results.append(f'"{name}","{sort_key}",{hash_val},"{alias}","{"|".join(arch)}"')
@@ -532,12 +561,12 @@ def _model_rows(entries, base_path: Path):
 
 def get_lora():
     """Write a list of all lora. See _model_rows() for the format."""
-    return _model_rows(_get_lora(), LORA_PATH)
+    return _model_rows(_get_lora())
 
 
 def get_lyco():
     """Write a list of all LyCORIS/LOHA. Same format as get_lora()."""
-    return _model_rows(_get_lyco(), LYCO_PATH)
+    return _model_rows(_get_lyco())
 
 def get_style_names():
     try:
@@ -667,7 +696,7 @@ def write_temp_files(skip_wildcard_refresh = False):
         except Exception as e:
             print(f"[Tag Autocomplete Neo] Warning: could not load hash cache: {e}")
 
-    lora_exists = LORA_PATH is not None and LORA_PATH.exists()
+    lora_exists = any(p.exists() for p in LORA_PATHS)
     if lora_exists:
         try:
             lora = get_lora()
@@ -676,7 +705,7 @@ def write_temp_files(skip_wildcard_refresh = False):
         except Exception as e:
             print(f"[Tag Autocomplete Neo] Warning: could not write lora.txt: {e}")
 
-    # In Forge Neo, LYCO_PATH == LORA_PATH — LoRA and LyCORIS share one directory.
+    # In Forge Neo, LYCO_PATHS == LORA_PATHS — LoRA and LyCORIS share the same folders.
     # lora.txt already covers both; lyco.txt is not written separately.
 
     if model_keyword_installed:
@@ -899,25 +928,24 @@ def get_style_mtime():
 last_style_mtime = get_style_mtime()
 
 def api_tac(_: gr.Blocks, app: FastAPI):
-    async def get_json_info(base_path: Path, filename: str = None):
-        if base_path is None or (not base_path.exists()):
+    async def get_json_info(roots, filename: str = None):
+        if not any(r is not None and r.exists() for r in roots or []):
             return Response(status_code=404)
 
         try:
-            json_candidates = glob.glob(base_path.as_posix() + f"/**/{glob.escape(filename)}.json", recursive=True, include_hidden=_show_hidden_models())
-            if json_candidates is not None and len(json_candidates) > 0 and Path(json_candidates[0]).is_file():
+            json_candidates = _find_model_files(roots, filename, {".json"})
+            if json_candidates:
                 return FileResponse(json_candidates[0])
         except Exception as e:
             return JSONResponse({"error": e}, status_code=500)
 
-    async def get_preview_thumbnail(base_path: Path, filename: str = None, blob: bool = False):
-        if base_path is None or (not base_path.exists()):
+    async def get_preview_thumbnail(roots, filename: str = None, blob: bool = False):
+        if not any(r is not None and r.exists() for r in roots or []):
             return Response(status_code=404)
 
         try:
-            img_glob = glob.glob(base_path.as_posix() + f"/**/{glob.escape(filename)}.*", recursive=True, include_hidden=_show_hidden_models())
-            img_candidates = [img for img in img_glob if Path(img).suffix in [".png", ".jpg", ".jpeg", ".webp", ".gif"] and Path(img).is_file()]
-            if img_candidates is not None and len(img_candidates) > 0:
+            img_candidates = _find_model_files(roots, filename, {".png", ".jpg", ".jpeg", ".webp", ".gif"})
+            if img_candidates:
                 if blob:
                     return FileResponse(img_candidates[0])
                 else:
@@ -936,11 +964,11 @@ def api_tac(_: gr.Blocks, app: FastAPI):
 
     @app.get("/tacapi/v1/lora-info/{lora_name}")
     async def get_lora_info(lora_name):
-        return await get_json_info(LORA_PATH, lora_name)
+        return await get_json_info(LORA_PATHS, lora_name)
 
     @app.get("/tacapi/v1/lyco-info/{lyco_name}")
     async def get_lyco_info(lyco_name):
-        return await get_json_info(LYCO_PATH, lyco_name)
+        return await get_json_info(LYCO_PATHS, lyco_name)
 
     @app.get("/tacapi/v1/civitai-trigger-words/{lora_name}")
     async def get_civitai_trigger_words(lora_name: str):
@@ -951,18 +979,8 @@ def api_tac(_: gr.Blocks, app: FastAPI):
           2. Call CivitAI GET /api/v1/model-versions/by-hash/{sha256}.
           3. Save trainedWords to .json sidecar for future cache hits.
         """
-        if LORA_PATH is None or not LORA_PATH.exists():
-            return Response(status_code=404)
-
-        # Locate the LoRA file
-        path_glob = glob.glob(
-            LORA_PATH.as_posix() + f"/**/{glob.escape(lora_name)}.*", recursive=True,
-            include_hidden=_show_hidden_models(),
-        )
-        paths = [
-            p for p in path_glob
-            if Path(p).suffix in {".safetensors", ".ckpt", ".pt"} and Path(p).is_file()
-        ]
+        # Locate the LoRA file in any LoRA folder
+        paths = _find_model_files(LORA_PATHS, lora_name, {".safetensors", ".ckpt", ".pt"})
         if not paths:
             return Response(status_code=404)
 
@@ -1103,9 +1121,8 @@ def api_tac(_: gr.Blocks, app: FastAPI):
 
     @app.get("/tacapi/v1/lora-cached-hash/{lora_name}")
     async def get_lora_cached_hash(lora_name: str):
-        path_glob = glob.glob(LORA_PATH.as_posix() + f"/**/{glob.escape(lora_name)}.*", recursive=True, include_hidden=_show_hidden_models())
-        paths = [lora for lora in path_glob if Path(lora).suffix in [".safetensors", ".ckpt", ".pt"] and Path(lora).is_file()]
-        if paths is not None and len(paths) > 0:
+        paths = _find_model_files(LORA_PATHS, lora_name, {".safetensors", ".ckpt", ".pt"})
+        if paths:
             path = paths[0]
             hash = hashes.sha256_from_cache(path, f"lora/{lora_name}", path.endswith(".safetensors"))
             if hash is not None:
@@ -1114,14 +1131,15 @@ def api_tac(_: gr.Blocks, app: FastAPI):
         return None
 
     def get_path_for_type(type):
+        """The folders to search for a model of this type, in order."""
         if type == "lora":
-            return LORA_PATH
+            return LORA_PATHS
         elif type == "lyco":
-            return LYCO_PATH
+            return LYCO_PATHS
         elif type == "embedding":
-            return EMB_PATH
+            return [EMB_PATH]
         else:
-            return None
+            return []
 
     @app.get("/tacapi/v1/thumb-preview/{filename}")
     async def get_thumb_preview(filename, type):
