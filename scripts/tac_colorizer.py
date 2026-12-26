@@ -2,7 +2,7 @@
 TagComplete Neo — Live Tag Colorizer settings (ported from Prompt Studio Neo).
 
 Registers the options in TAC's own settings section. The colorizing is done
-client-side by javascript/tacColorizer.js, which reads these options through the
+client-side by javascript/promptHighlight.js, which reads these options through the
 global `opts` object. Colors come from the existing `tac_colormap` setting
 (Danbooru types) plus the options below.
 
@@ -22,10 +22,26 @@ def on_ui_settings():
         "tac_colorizer_enabled",
         shared.OptionInfo(
             False,
-            "Live Tag Colorizer — colorize prompt text by tag type (LoRA / embedding / "
-            "wildcard / Danbooru type), with the colors of the color map below. Reload UI after enabling.",
+            "Live Tag Colorizer: color the prompt while you type (tags by category, LoRA, embeddings, "
+            "wildcards, weights, prompt editing, comments). Tags use the TAC color map.",
             section=TAC_SECTION,
         ),
+    )
+    shared.opts.add_option(
+        "tac_colorizer_syntax",
+        shared.OptionInfo(
+            True,
+            "Colorizer: color the syntax",
+            section=TAC_SECTION,
+        ).info("LoRA, wildcards, weights, prompt editing, BREAK / AND, variants, comments, unmatched brackets"),
+    )
+    shared.opts.add_option(
+        "tac_colorizer_weights",
+        shared.OptionInfo(
+            True,
+            "Colorizer: shade the text by its weight",
+            section=TAC_SECTION,
+        ).info("warm above 1, cool below 1, stronger the further from 1"),
     )
     shared.opts.add_option(
         "tac_colorizer_anima_at",
@@ -43,6 +59,16 @@ def on_ui_settings():
             WILDCARD_DEFAULT,
             # no .info() on a gr.Code: Gradio 6 stacks it in a narrow column beside the editor
             "Colorizer: wildcard color as JSON [darkThemeColor, lightThemeColor]",
+            gr.Code,
+            lambda: {"language": "json", "interactive": True},
+            section=TAC_SECTION,
+        ),
+    )
+    shared.opts.add_option(
+        "tac_colorizer_colors",
+        shared.OptionInfo(
+            "",
+            "Colorizer: other colors (JSON)",
             gr.Code,
             lambda: {"language": "json", "interactive": True},
             section=TAC_SECTION,

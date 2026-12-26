@@ -1,0 +1,192 @@
+// Prompt Highlight - prompt parser.
+// Splits a prompt into tokens, following what Forge Neo itself does with the text:
+// comments (modules/processing_scripts/comments.py), extra networks (modules/extra_networks.py),
+// weights (backend/text_processing/parsing.py) and prompt editing (modules/prompt_parser.py).
+// No DOM access here, so the file also runs in Node (see tests/).
+
+(function () {
+    "use strict";
+
+    const RE_NET = /<(\w+):([^<>\n]*)>/y;
+    // Names carry single underscores (__hair_style__), so only a double one ends the wildcard.
+    const RE_WILDCARD = /__(?![\s_])(?:[^_\n]|_(?!_))*__/y;
+    const RE_WEIGHT = /:\s*([+-]?[.\d]+)\s*(?=\))/y;
+    const RE_STEP = /:\s*([+-]?(?:\d+\.?\d*|\.\d+))\s*(?=\])/y;
+    const RE_KEYWORD = /\b(?:BREAK|AND)\b/y;
+    const RE_VARIANT_WEIGHT = /\s*\d*\.?\d+::/y;
+    const RE_VARIANT_COUNT = /[\d-]+\$\$/y;
+    const CLOSER = { "(": ")", "[": "]", "{": "}" };
+    const OPENER = { ")": "(", "]": "[", "}": "{" };
+
+    function matchAt(re, text, pos) {
+        re.lastIndex = pos;
+        return re.exec(text);
+    }
+
+    // Forge removes /* */ first and only then cuts each line at # or //.
+    function commentMask(text) {
+        const mask = new Uint8Array(text.length);
+        const block = /\/\*[\s\S]*?\*\//g;
+        let m;
+        while ((m = block.exec(text))) mask.fill(1, m.index, m.index + m[0].length);
+        let inLine = false;
+        for (let i = 0; i < text.length; i++) {
+            if (mask[i]) continue;
+            if (text[i] === "\n") inLine = false;
+            else if (text[i] === "#" || (text[i] === "/" && text[i + 1] === "/" && !mask[i + 1])) inLine = true;
+            if (inLine) mask[i] = 1;
+        }
+        return mask;
+    }
+
+    // Returns [{ start, end, kind, weight, phrase? }], covering the whole text in order.
+    // kind: text | separator | bracket | number | edit | keyword | net | netname |
+    //       wildcard | variant | comment | error
+    function parse(text, options) {
+        const comments = !options || options.comments !== false;
+        const emphasis = !options || options.emphasis !== false;
+        const mask = comments ? commentMask(text) : new Uint8Array(text.length);
+        const tokens = [];
+        const stack = [];
+        let phrase = null;
+
+        const push = (start, end, kind) => {
+            const token = { start, end, kind, weight: 1 };
+            tokens.push(token);
+            return token;
+        };
+        // A tag may be cut by escapes, as in "miku \(vocaloid\)": its pieces share one phrase.
+        const addText = (start, end, value) => {
+            if (!phrase) phrase = { value: "" };
+            phrase.value += value;
+            const last = tokens[tokens.length - 1];
+            if (last && last.kind === "text" && last.phrase === phrase && last.end === start) last.end = end;
+            else push(start, end, "text").phrase = phrase;
+        };
+        const scale = (group, factor) => {
+            if (!emphasis || !Number.isFinite(factor)) return;
+            for (let k = group.index; k < tokens.length; k++) tokens[k].weight *= factor;
+        };
+
+        let i = 0;
+        while (i < text.length) {
+            if (mask[i]) {
+                let j = i;
+                while (j < text.length && mask[j]) j++;
+                push(i, j, "comment");
+                i = j;
+                continue;
+            }
+            const c = text[i];
+            const top = stack[stack.length - 1];
+            let m;
+
+            if (c === "\\" && i + 1 < text.length && !mask[i + 1]) {
+                addText(i, i + 2, text[i + 1]);
+                i += 2;
+            } else if (c === "<" && (m = matchAt(RE_NET, text, i)) && !mask[i + m[0].length - 1]) {
+                phrase = null;
+                const nameStart = i + 2 + m[1].length;
+                const colon = m[2].indexOf(":");
+                const nameEnd = colon < 0 ? nameStart + m[2].length : nameStart + colon;
+                const end = i + m[0].length;
+                push(i, nameStart, "net");
+                if (nameEnd > nameStart) push(nameStart, nameEnd, "netname");
+                if (colon >= 0) {
+                    push(nameEnd, nameEnd + 1, "net");
+                    if (end - 1 > nameEnd + 1) push(nameEnd + 1, end - 1, "number");
+                }
+                push(end - 1, end, "net");
+                i = end;
+            } else if (c === "_" && (m = matchAt(RE_WILDCARD, text, i))) {
+                phrase = null;
+                push(i, i + m[0].length, "wildcard");
+                i += m[0].length;
+            } else if (CLOSER[c]) {
+                phrase = null;
+                const token = push(i, i + 1, c === "{" ? "variant" : "bracket");
+                stack.push({ open: c, index: tokens.length - 1, token, marks: [] });
+                i++;
+                if (c === "{" && (m = matchAt(RE_VARIANT_COUNT, text, i))) {
+                    push(i, i + m[0].length, "variant");
+                    i += m[0].length;
+                }
+            } else if (OPENER[c]) {
+                phrase = null;
+                const token = push(i, i + 1, c === "}" ? "variant" : "bracket");
+                i++;
+                let k = stack.length - 1;
+                while (k >= 0 && stack[k].open !== OPENER[c]) k--;
+                if (k < 0) {
+                    token.kind = "error";
+                    continue;
+                }
+                // whatever was opened inside this pair and never closed
+                for (const open of stack.splice(k + 1)) open.token.kind = "error";
+                const group = stack.pop();
+                if (c === ")") {
+                    scale(group, group.weight === undefined ? 1.1 : group.weight);
+                } else if (c === "]") {
+                    if (group.step || group.alternate) {
+                        group.token.kind = token.kind = "edit";
+                        for (const mark of group.marks) mark.kind = "edit";
+                    } else {
+                        scale(group, 1 / 1.1);
+                    }
+                }
+            } else if (c === ":" && top && top.open === "(" && (m = matchAt(RE_WEIGHT, text, i))) {
+                phrase = null;
+                push(i, i + 1, "bracket");
+                push(i + 1, i + m[0].length, "number");
+                top.weight = parseFloat(m[1]);
+                i += m[0].length;
+            } else if (c === ":" && top && top.open === "[") {
+                phrase = null;
+                top.marks.push(push(i, i + 1, "separator"));
+                if ((m = matchAt(RE_STEP, text, i))) {
+                    push(i + 1, i + m[0].length, "number");
+                    top.step = true;
+                    i += m[0].length;
+                } else {
+                    i++;
+                }
+            } else if (c === "|") {
+                phrase = null;
+                const token = push(i, i + 1, top && top.open === "{" ? "variant" : "separator");
+                if (top && top.open === "[") {
+                    top.alternate = true;
+                    top.marks.push(token);
+                }
+                i++;
+            } else if (top && top.open === "{" && /[\s\d.]/.test(c) && (m = matchAt(RE_VARIANT_WEIGHT, text, i))) {
+                phrase = null;
+                push(i, i + m[0].length - 2, "number");
+                push(i + m[0].length - 2, i + m[0].length, "variant");
+                i += m[0].length;
+            } else if (c === "," || c === "\n") {
+                phrase = null;
+                push(i, i + 1, "separator");
+                i++;
+            } else if ((c === "B" || c === "A") && (m = matchAt(RE_KEYWORD, text, i))) {
+                phrase = null;
+                push(i, i + m[0].length, "keyword");
+                i += m[0].length;
+                phrase = null;
+            } else {
+                addText(i, i + 1, c);
+                i++;
+            }
+        }
+        // Forge applies an unclosed weight up to the end of the prompt.
+        while (stack.length) {
+            const group = stack.pop();
+            group.token.kind = "error";
+            if (group.open === "(") scale(group, 1.1);
+            else if (group.open === "[") scale(group, 1 / 1.1);
+        }
+        return tokens;
+    }
+
+    const root = typeof window !== "undefined" ? window : globalThis;
+    if (!root.phnParser) root.phnParser = { parse };   // first copy wins, as in promptHighlight.js
+})();

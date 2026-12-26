@@ -1,0 +1,380 @@
+// Prompt Highlight - colors the native prompt boxes while you type.
+// A read-only layer sits behind each textarea, whose own text turns transparent. The layer
+// never writes to the textarea nor fires input/change, so typing, undo, copy/paste and
+// autocomplete keep working as before. Only colors change: bold, italic or padding would
+// shift the glyphs away from the real text and caret.
+//
+// Prompt Studio Neo and TagComplete Neo ship this file and phnParser.js too, byte for byte
+// (tests/copies.test.mjs). Only the first copy on the page runs, with the settings of HOSTS.
+
+(function () {
+    "use strict";
+
+    if (window.promptHighlight) return;
+    window.promptHighlight = true;
+
+    const BOX_IDS = ["txt2img_prompt", "txt2img_neg_prompt", "img2img_prompt", "img2img_neg_prompt", "hires_prompt", "hires_neg_prompt"];
+    // [dark theme, light theme]; the phn_colors setting overrides any of them
+    const COLORS = {
+        bracket: ["#7cc4ff", "#0b66b0"],
+        number: ["#ffab70", "#a84300"],
+        edit: ["#c9a6ff", "#6b35b8"],
+        keyword: ["#ffd866", "#7a5b00"],
+        net: ["#8fa8ff", "#3450c8"],
+        netname: ["#e0b8ff", "#8128b8"],
+        wildcard: ["#e6b422", "#8a6300"],
+        variant: ["#4fd1b5", "#00705c"],
+        comment: ["#949ca8", "#667080"],
+        error: ["#ff7b72", "#c62828"],
+    };
+    const WEIGHT_UP = "255,110,90";
+    const WEIGHT_DOWN = "70,150,255";
+    const COPIED_STYLES = ["fontFamily", "fontSize", "fontWeight", "fontStyle", "fontStretch", "fontKerning", "fontFeatureSettings",
+        "lineHeight", "letterSpacing", "wordSpacing", "textTransform", "textIndent", "textAlign", "direction", "tabSize", "wordBreak",
+        "paddingTop", "paddingRight", "paddingBottom", "paddingLeft"];
+
+    // Here and not in a style.css, so that the copies are just these two files.
+    const CSS_RULES = `
+.phn-layer {
+    position: absolute;
+    z-index: 0;
+    margin: 0;
+    overflow: hidden;
+    pointer-events: none;
+}
+
+.phn-layer .phn-content {
+    box-sizing: border-box;
+    width: 100%;
+    margin: 0;
+    border: 0;
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
+    pointer-events: none;
+}
+
+.phn-layer .phn-content span {
+    margin: 0;
+    padding: 0;
+    border-radius: 2px;
+}
+
+/* The textarea's own text is transparent, but its placeholder has to stay visible. */
+textarea.phn-on::placeholder {
+    color: var(--input-placeholder-color, gray) !important;
+    -webkit-text-fill-color: var(--input-placeholder-color, gray) !important;
+}
+`;
+
+    // The first one that is turned on lends its settings. The page only gets the options of the
+    // extensions that are installed and enabled. "old" is the colorizer script of the versions
+    // from before this file, which paint the boxes on their own.
+    const HOSTS = [
+        { name: "Prompt Highlight", prefix: "phn_" },
+        { name: "Prompt Studio Neo", prefix: "psn_colorizer_", old: "promptColorizer.js" },
+        { name: "TagComplete Neo", prefix: "tac_colorizer_", old: "tacColorizer.js" },
+    ];
+
+    const attached = new Set();
+    let colorsSource = null, colors = COLORS;
+    let tagMap = null, tagMapSize = -1;
+    let embeddingNames = null, embeddingSource = null, embeddingSize = -1;
+    let groupColors = null, groupColorsAsked = false;
+    let warned = false;
+    let wasDark = null;
+
+    // --- settings ------------------------------------------------------------
+    const option = (name) => (typeof opts !== "undefined" && opts ? opts[name] : undefined);
+    const isOld = (host) => host.old && document.querySelector('script[src*="' + host.old + '"]');
+    const activeHosts = () => HOSTS.filter((host) => option(host.prefix + "enabled"));
+    // of the extension in charge
+    const setting = (name) => {
+        const host = activeHosts()[0];
+        return host && option(host.prefix + name);
+    };
+
+    function parseColors(source) {
+        if (!source || !String(source).trim()) return null;
+        try {
+            return JSON.parse(source);
+        } catch (e) {
+            console.warn("[Prompt Highlight] The colors in Settings are not valid JSON, using the default ones:", e.message);
+            return null;
+        }
+    }
+
+    function readColors() {
+        const own = setting("colors"), wildcard = setting("wildcard_color");
+        const source = own + "\n" + wildcard;
+        if (source === colorsSource) return;
+        colorsSource = source;
+        const custom = { wildcard: parseColors(wildcard), ...parseColors(own) };
+        colors = {};
+        for (const kind of Object.keys(COLORS)) {
+            const value = custom[kind];
+            const pair = Array.isArray(value) ? value : [value, value];
+            colors[kind] = COLORS[kind].map((color, i) => (typeof pair[i] === "string" && CSS.supports("color", pair[i]) ? pair[i] : color));
+        }
+    }
+
+    // 0 = dark, 1 = light, from the text color of the box. The page background cannot tell: Gradio
+    // paints it after the system preference, even with the other theme chosen in the WebUI.
+    function themeOf(textColor) {
+        const m = textColor.match(/^rgba?\(([^)]+)\)/);
+        if (!m) return document.body.classList.contains("dark") ? 0 : 1;
+        const [r, g, b] = m[1].split(/[\s,/]+/).map(Number);
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b < 128 ? 1 : 0;
+    }
+
+    // --- tag categories, from TagComplete Neo or Prompt Studio Neo -------------
+    const cssColor = (name, fallback) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
+
+    // The tag list is loaded on the first use of the autocomplete, so its size is checked at every pass.
+    function refreshTagMap() {
+        const list = typeof allTags !== "undefined" && Array.isArray(allTags) ? allTags : [];
+        const extra = typeof extras !== "undefined" && Array.isArray(extras) ? extras : [];
+        const size = list.length + extra.length;
+        if (size === tagMapSize) return false;
+        tagMapSize = size;
+        tagMap = new Map();
+        for (const source of [list, extra]) {
+            for (const tag of source) {
+                if (tag && tag[0] != null && /^-?\d+$/.test(String(tag[1]))) tagMap.set(String(tag[0]).trim().toLowerCase(), String(tag[1]));
+            }
+        }
+        return true;
+    }
+
+    function refreshEmbeddings() {
+        const list = typeof embeddings !== "undefined" && Array.isArray(embeddings) ? embeddings : null;
+        if (list === embeddingSource && (!list || list.length === embeddingSize)) return false;
+        embeddingSource = list;
+        embeddingSize = list ? list.length : -1;
+        embeddingNames = new Set((list || []).map((e) => String(Array.isArray(e) ? e[0] : e).trim().toLowerCase()));
+        return true;
+    }
+
+    // Prompt Studio Neo also has a color per tag group.
+    function askGroupColors() {
+        if (groupColorsAsked || option("psn_colorizer_enabled") === undefined) return;
+        groupColorsAsked = true;
+        fetch("./prompt-studio-neo/paio-colors")
+            .then((r) => (r.ok ? r.json() : null))
+            .then((data) => {
+                if (data && typeof data === "object") {
+                    groupColors = data;
+                    renderAll();
+                }
+            })
+            .catch(() => {});
+    }
+
+    function categoryColor(category, theme) {
+        const config = typeof TAC_CFG !== "undefined" ? TAC_CFG : null;
+        if (!config || !config.colorMap) return null;
+        const map = config.colorMap[String(config.tagFile || "danbooru").split(".")[0]] || config.colorMap.danbooru;
+        const pair = map && (map[category] || map["-1"]);
+        return pair ? pair[theme] : null;
+    }
+
+    function tagColor(phrase, theme) {
+        const plain = phrase.trim().toLowerCase();
+        if (!plain) return null;
+        const name = plain.replace(/\s+/g, "_");
+        const group = groupColors && (groupColors[name] || groupColors[plain]);
+        if (group) return group[theme];
+        if (embeddingNames && embeddingNames.has(name)) return cssColor("--embedding-v1-color", theme ? "#3f6ca8" : "#8ea9d0");
+        if (!tagMap || !tagMap.size) return null;
+        if (tagMap.has(name)) return categoryColor(tagMap.get(name), theme);
+        // "@artist" (Anima); a few tags really start with @, so the full name goes first
+        if (name[0] === "@" && setting("anima_at") !== "Off" && tagMap.has(name.slice(1))) return categoryColor(tagMap.get(name.slice(1)), theme);
+        return null;
+    }
+
+    // --- drawing ---------------------------------------------------------------
+    const escapeHtml = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+    function toHtml(text, theme) {
+        const syntax = setting("syntax") !== false;
+        const weights = setting("weights") !== false;
+        const tags = setting("tags") !== false;
+        const emphasis = option("emphasis") !== "None";
+        const tokens = window.phnParser.parse(text, { comments: option("enable_prompt_comments") !== false, emphasis });
+        const phraseColors = new Map();
+        const parts = [];
+        for (const token of tokens) {
+            let style = "";
+            if (token.kind === "text") {
+                if (tags && token.phrase) {
+                    if (!phraseColors.has(token.phrase)) phraseColors.set(token.phrase, tagColor(token.phrase.value, theme));
+                    const color = phraseColors.get(token.phrase);
+                    if (color) style = "color:" + color + ";";
+                }
+            } else if (syntax && colors[token.kind] && (emphasis || token.kind !== "bracket")) {
+                style = "color:" + colors[token.kind][theme] + ";";
+                if (token.kind === "error") style += "text-decoration:underline wavy;";
+            }
+            const change = token.weight - 1;
+            if (weights && token.kind !== "comment" && Math.abs(change) > 0.001) {
+                const alpha = Math.min(0.1 + Math.abs(change) * 0.4, 0.45).toFixed(2);
+                style += "background-color:rgba(" + (change > 0 ? WEIGHT_UP : WEIGHT_DOWN) + "," + alpha + ");";
+            }
+            const last = parts[parts.length - 1];
+            if (last && last.style === style) last.text += text.slice(token.start, token.end);
+            else parts.push({ style, text: text.slice(token.start, token.end) });
+        }
+        return parts.map((p) => (p.style ? '<span style="' + p.style.replace(/"/g, "&quot;") + '">' + escapeHtml(p.text) + "</span>" : escapeHtml(p.text))).join("");
+    }
+
+    function attach(textarea) {
+        const host = textarea.parentElement;
+        const style = getComputedStyle(textarea);
+        const baseColor = style.webkitTextFillColor || style.color;
+        const theme = themeOf(baseColor);
+        const hostWasStatic = getComputedStyle(host).position === "static";
+        if (hostWasStatic) host.style.position = "relative";
+
+        const layer = document.createElement("div");
+        layer.className = "phn-layer";
+        const content = document.createElement("div");
+        content.className = "phn-content";
+        content.style.color = baseColor;
+        layer.setAttribute("aria-hidden", "true");
+        layer.appendChild(content);
+        host.appendChild(layer);
+
+        // Sizes come from the fractional layout box: clientWidth rounds to whole pixels, and with
+        // display scaling a word could wrap in the textarea but not in the layer.
+        function place() {
+            const cs = getComputedStyle(textarea);
+            const px = (v) => parseFloat(v) || 0;
+            const left = px(cs.borderLeftWidth), right = px(cs.borderRightWidth), top = px(cs.borderTopWidth), bottom = px(cs.borderBottomWidth);
+            let w = parseFloat(cs.width), h = parseFloat(cs.height);
+            if (!(w > 0) || !(h > 0)) return;
+            if (cs.boxSizing !== "border-box") {
+                w += px(cs.paddingLeft) + px(cs.paddingRight) + left + right;
+                h += px(cs.paddingTop) + px(cs.paddingBottom) + top + bottom;
+            }
+            let barX = textarea.offsetWidth - textarea.clientWidth - left - right;
+            let barY = textarea.offsetHeight - textarea.clientHeight - top - bottom;
+            if (barX < 1) barX = 0;
+            if (barY < 1) barY = 0;
+            const box = textarea.getBoundingClientRect(), hostBox = host.getBoundingClientRect();
+            const zoom = box.width ? box.width / w : 1;
+            const hostStyle = getComputedStyle(host);
+            layer.style.top = (box.top - hostBox.top) / zoom - px(hostStyle.borderTopWidth) + top + "px";
+            layer.style.left = (box.left - hostBox.left) / zoom - px(hostStyle.borderLeftWidth) + left + "px";
+            layer.style.width = w - left - right - barX + "px";
+            layer.style.height = h - top - bottom - barY + "px";
+        }
+
+        function scroll() {
+            content.style.transform = "translate(" + -textarea.scrollLeft + "px," + -textarea.scrollTop + "px)";
+        }
+
+        const state = { textarea, layer, value: null, disabled: null, frame: 0 };
+        state.render = () => {
+            const cs = getComputedStyle(textarea);
+            for (const name of COPIED_STYLES) content.style[name] = cs[name];
+            place();
+            state.value = textarea.value;
+            state.disabled = textarea.disabled;
+            content.innerHTML = toHtml(state.value, theme);
+            // Forge disables the negative prompt at CFG 1; its dimming is on the text hidden below
+            content.style.opacity = state.disabled ? "0.5" : "1";
+            scroll();
+        };
+        state.schedule = () => {
+            if (state.frame) return;
+            state.frame = requestAnimationFrame(() => {
+                state.frame = 0;
+                if (textarea._phn === state) state.render();
+            });
+        };
+        const resize = new ResizeObserver(() => { place(); scroll(); });
+        state.detach = () => {
+            textarea.removeEventListener("input", state.schedule);
+            textarea.removeEventListener("scroll", scroll);
+            resize.disconnect();
+            cancelAnimationFrame(state.frame);
+            layer.remove();
+            for (const name of ["color", "-webkit-text-fill-color", "caret-color", "background"]) textarea.style.removeProperty(name);
+            textarea.classList.remove("phn-on");
+            if (hostWasStatic) host.style.removeProperty("position");
+            delete textarea._phn;
+            attached.delete(state);
+        };
+
+        state.render();
+        textarea.addEventListener("input", state.schedule);
+        textarea.addEventListener("scroll", scroll);
+        resize.observe(textarea);
+        textarea.style.setProperty("color", "transparent", "important");
+        textarea.style.setProperty("-webkit-text-fill-color", "transparent", "important");
+        textarea.style.setProperty("caret-color", baseColor, "important");
+        textarea.style.setProperty("background", "transparent", "important");
+        textarea.classList.add("phn-on");
+        textarea._phn = state;
+        attached.add(state);
+    }
+
+    const renderAll = () => attached.forEach((state) => state.render());
+    const detachAll = () => [...attached].forEach((state) => state.detach());
+
+    // Runs all the time: Gradio 6 mounts some boxes only when their tab opens, Gradio may replace a
+    // textarea, and values also change without an input event.
+    function scan() {
+        const hosts = activeHosts();
+        // two layers on one box would leave its caret transparent
+        const old = hosts.find(isOld);
+        if (!hosts.length || old) {
+            if (attached.size) detachAll();
+            if (old && hosts.length > 1 && !warned) {
+                warned = true;
+                console.warn("[Prompt Highlight] The Live Tag Colorizer of " + old.name + " is on, so nothing is colored here. " +
+                    "Update " + old.name + ", or turn its colorizer off in Settings.");
+            }
+            return;
+        }
+        const dark = document.body.classList.contains("dark");
+        if (dark !== wasDark) detachAll();   // theme switched: the text color has to be read again
+        wasDark = dark;
+        readColors();
+        askGroupColors();
+        const tagsChanged = refreshTagMap();
+        const embeddingsChanged = refreshEmbeddings();
+        for (const state of [...attached]) {
+            // also when something else reset the styles that hide the textarea's own text
+            const hidden = state.textarea.style.getPropertyValue("-webkit-text-fill-color") === "transparent";
+            if (!state.textarea.isConnected || !state.layer.isConnected || !hidden) state.detach();
+        }
+        for (const id of BOX_IDS) {
+            const box = document.getElementById(id);
+            const textarea = box && box.querySelector("textarea");
+            if (!textarea) continue;
+            const state = textarea._phn;
+            if (state) {
+                if (tagsChanged || embeddingsChanged || state.value !== textarea.value || state.disabled !== textarea.disabled) state.schedule();
+            } else if (textarea.offsetParent !== null && !textarea._psnTc && !textarea._tacTc) {
+                try {
+                    attach(textarea);
+                } catch (e) {
+                    console.error("[Prompt Highlight] Could not color " + id + ":", e);
+                }
+            }
+        }
+    }
+
+    const css = document.createElement("style");
+    css.textContent = CSS_RULES;
+    document.head.appendChild(css);
+
+    onUiLoaded(() => {
+        scan();
+        setInterval(scan, 500);
+    });
+    onOptionsChanged(() => {
+        scan();
+        renderAll();
+    });
+})();

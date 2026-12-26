@@ -69,10 +69,13 @@ Full version history: [Changelog](https://github.com/eduardoabreu81/sd-webui-tag
 
 ### 🎨 Live Tag Colorizer ⭐
 
-- **The prompt colored as you type** — Danbooru tags in the colors of their category, LoRAs, embeddings and `__wildcards__` in their own color, in the positive and negative prompts of txt2img and img2img
-- **Your color map** — the same colors as the suggestions (Tag Autocomplete > color map); the wildcard color is its own setting
-- **Anima artists** — a leading `@` is colored by the category of the tag after it
-- **Off by default** — turn it on in Settings > Tag Autocomplete > Live Tag Colorizer, then Reload UI. Also part of [Prompt Studio Neo](https://github.com/eduardoabreu81/sd-webui-prompt-studio-neo)
+- **Tags by category** - Danbooru tags and embeddings in the prompt take the same colors as in the suggestions (Tag Autocomplete > color map)
+- **The syntax too** - weights, prompt editing, `BREAK` / `AND`, LoRAs, `__wildcards__`, `{variants}` and comments, each in its own color, and an unmatched bracket is underlined
+- **Weights you can see** - the text is shaded by its final weight, nested brackets included: warm above 1, cool below 1
+- **Every prompt box** - prompt and negative prompt of txt2img, img2img and Hires. fix
+- **Anima artists** - a leading `@` is colored by the category of the tag after it
+- **Your own colors** - the wildcard color and the other syntax colors can be changed in Settings, for the dark and the light theme
+- **Off by default** - turn it on in Settings > Tag Autocomplete > Live Tag Colorizer. Also part of [Prompt Studio Neo](https://github.com/eduardoabreu81/sd-webui-prompt-studio-neo), and on its own in [Prompt Highlight](https://github.com/eduardoabreu81/sd-prompt-highlight)
 
 ### ➕ Extra Networks
 
