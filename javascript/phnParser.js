@@ -15,6 +15,7 @@
     const RE_KEYWORD = /\b(?:BREAK|AND)\b/y;
     const RE_VARIANT_WEIGHT = /\s*\d*\.?\d+::/y;
     const RE_VARIANT_COUNT = /[\d-]+\$\$/y;
+    const RE_HEX = /#(?:[\da-f]{8}|[\da-f]{6}|[\da-f]{3})(?!\w)/iy;
     const CLOSER = { "(": ")", "[": "]", "{": "}" };
     const OPENER = { ")": "(", "]": "[", "}": "{" };
 
@@ -39,11 +40,46 @@
         return mask;
     }
 
+    const isObject = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+    const LAYOUTS = {
+        moss: (v) => isObject(v.summary) && Array.isArray(v.items),
+        ming: (v) => Array.isArray(v.layers) && v.layers.every(isObject) && (v.canvas_settings === undefined || isObject(v.canvas_settings)),
+    };
+
+    // Forge cuts at every #, with or without a space after it, so "#D23A2F" is lost too. The MOSS-Image and
+    // Ming-Image extensions give the model a JSON layout as it was written, # colors included.
+    // names: the layouts whose extension is installed.
+    function isKeptLayout(text, names) {
+        if (!names || !names.length || !text.includes("{")) return false;
+        const plain = text.replace(/<\w+:[^>]+>/g, "").trimStart();
+        if (plain[0] !== "{") return false;
+        let depth = 0, quoted = false;
+        for (let i = 0; i < plain.length; i++) {
+            const c = plain[i];
+            if (quoted) {
+                if (c === "\\") i++;
+                else if (c === '"') quoted = false;
+            } else if (c === '"') {
+                quoted = true;
+            } else if (c === "{") {
+                depth++;
+            } else if (c === "}" && --depth === 0) {
+                try {
+                    const value = JSON.parse(plain.slice(0, i + 1));
+                    return names.some((name) => LAYOUTS[name](value));
+                } catch (e) {
+                    return false;
+                }
+            }
+        }
+        return false;
+    }
+
     // Returns [{ start, end, kind, weight, phrase? }], covering the whole text in order.
     // kind: text | separator | bracket | number | edit | keyword | net | netname |
-    //       wildcard | variant | comment | error
+    //       wildcard | variant | comment | hex | error
     function parse(text, options) {
-        const comments = !options || options.comments !== false;
+        const comments = (!options || options.comments !== false) && !isKeptLayout(text, options && options.layouts);
         const emphasis = !options || options.emphasis !== false;
         const mask = comments ? commentMask(text) : new Uint8Array(text.length);
         const tokens = [];
@@ -172,6 +208,10 @@
                 push(i, i + m[0].length, "keyword");
                 i += m[0].length;
                 phrase = null;
+            } else if (c === "#" && (m = matchAt(RE_HEX, text, i))) {
+                phrase = null;
+                push(i, i + m[0].length, "hex");
+                i += m[0].length;
             } else {
                 addText(i, i + 1, c);
                 i++;

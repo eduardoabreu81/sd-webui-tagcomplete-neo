@@ -191,6 +191,18 @@ textarea.phn-on::placeholder {
         return null;
     }
 
+    // Extensions that hand the model a JSON layout with its # colors, told by an option of theirs.
+    const LAYOUT_OPTIONS = { moss: "moss_image_regional_lora", ming: "ming_img2img_reference" };
+    const keptLayouts = () => Object.keys(LAYOUT_OPTIONS).filter((name) => option(LAYOUT_OPTIONS[name]) !== undefined);
+
+    // A hex color is drawn on itself, with black or white text.
+    function hexStyle(hex) {
+        const digits = hex.length === 4 ? [...hex.slice(1)].map((d) => d + d).join("") : hex.slice(1, 7);
+        const [r, g, b] = [0, 2, 4].map((i) => parseInt(digits.slice(i, i + 2), 16));
+        const text = 0.299 * r + 0.587 * g + 0.114 * b > 140 ? "#000" : "#fff";
+        return "color:" + text + ";background-color:#" + digits + ";";
+    }
+
     // --- drawing ---------------------------------------------------------------
     const escapeHtml = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
@@ -199,7 +211,7 @@ textarea.phn-on::placeholder {
         const weights = setting("weights") !== false;
         const tags = setting("tags") !== false;
         const emphasis = option("emphasis") !== "None";
-        const tokens = window.phnParser.parse(text, { comments: option("enable_prompt_comments") !== false, emphasis });
+        const tokens = window.phnParser.parse(text, { comments: option("enable_prompt_comments") !== false, layouts: keptLayouts(), emphasis });
         const phraseColors = new Map();
         const parts = [];
         for (const token of tokens) {
@@ -210,12 +222,14 @@ textarea.phn-on::placeholder {
                     const color = phraseColors.get(token.phrase);
                     if (color) style = "color:" + color + ";";
                 }
+            } else if (syntax && token.kind === "hex") {
+                style = hexStyle(text.slice(token.start, token.end));
             } else if (syntax && colors[token.kind] && (emphasis || token.kind !== "bracket")) {
                 style = "color:" + colors[token.kind][theme] + ";";
                 if (token.kind === "error") style += "text-decoration:underline wavy;";
             }
             const change = token.weight - 1;
-            if (weights && token.kind !== "comment" && Math.abs(change) > 0.001) {
+            if (weights && token.kind !== "comment" && !(syntax && token.kind === "hex") && Math.abs(change) > 0.001) {
                 const alpha = Math.min(0.1 + Math.abs(change) * 0.4, 0.45).toFixed(2);
                 style += "background-color:rgba(" + (change > 0 ? WEIGHT_UP : WEIGHT_DOWN) + "," + alpha + ");";
             }
