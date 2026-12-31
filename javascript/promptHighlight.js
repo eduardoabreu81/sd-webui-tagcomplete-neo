@@ -4,7 +4,7 @@
 // autocomplete keep working as before. Only colors change: bold, italic or padding would
 // shift the glyphs away from the real text and caret.
 //
-// Prompt Studio Neo and TagComplete Neo ship this file and phnParser.js too, byte for byte
+// Prompt Studio Neo and TagComplete Neo ship this file, phnParser.js and phnColorMenu.js too, byte for byte
 // (tests/copies.test.mjs). Only the first copy on the page runs, with the settings of HOSTS.
 
 (function () {
@@ -14,7 +14,7 @@
     window.promptHighlight = true;
 
     const BOX_IDS = ["txt2img_prompt", "txt2img_neg_prompt", "img2img_prompt", "img2img_neg_prompt", "hires_prompt", "hires_neg_prompt"];
-    // [dark theme, light theme]; the phn_colors setting overrides any of them
+    // [dark theme, light theme]; the phn_colors setting and the color menu override any of them
     const COLORS = {
         bracket: ["#7cc4ff", "#0b66b0"],
         number: ["#ffab70", "#a84300"],
@@ -26,14 +26,14 @@
         variant: ["#4fd1b5", "#00705c"],
         comment: ["#949ca8", "#667080"],
         error: ["#ff7b72", "#c62828"],
+        weight_up: ["#ff6e5a", "#ff6e5a"],
+        weight_down: ["#4696ff", "#4696ff"],
     };
-    const WEIGHT_UP = "255,110,90";
-    const WEIGHT_DOWN = "70,150,255";
     const COPIED_STYLES = ["fontFamily", "fontSize", "fontWeight", "fontStyle", "fontStretch", "fontKerning", "fontFeatureSettings",
         "lineHeight", "letterSpacing", "wordSpacing", "textTransform", "textIndent", "textAlign", "direction", "tabSize", "wordBreak",
         "paddingTop", "paddingRight", "paddingBottom", "paddingLeft"];
 
-    // Here and not in a style.css, so that the copies are just these two files.
+    // Here and not in a style.css, so that the copies are just the files in javascript/.
     const CSS_RULES = `
 .phn-layer {
     position: absolute;
@@ -76,7 +76,7 @@ textarea.phn-on::placeholder {
     ];
 
     const attached = new Set();
-    let colorsSource = null, colors = COLORS;
+    let colorsSource = null, colors = COLORS, choice = { palette: "default", colors: {} };
     let tagMap = null, tagMapSize = -1;
     let embeddingNames = null, embeddingSource = null, embeddingSize = -1;
     let groupColors = null, groupColorsAsked = false;
@@ -103,19 +103,72 @@ textarea.phn-on::placeholder {
         }
     }
 
+    const isObject = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+
+    // What was chosen in the color menu, kept in an option that has no field in Settings.
+    function readChoice() {
+        const saved = parseColors(setting("palette"));
+        const valid = isObject(saved) ? saved : {};
+        return { palette: String(valid.palette || "default"), colors: isObject(valid.colors) ? valid.colors : {} };
+    }
+
+    // From the strongest: picked in the menu, the palette of the menu, the JSON in Settings, the default.
+    // The JSON belongs to the default palette, so that the other ones show as they are.
     function readColors() {
         const own = setting("colors"), wildcard = setting("wildcard_color");
-        const source = own + "\n" + wildcard;
+        const source = [own, wildcard, setting("palette")].join("\n");
         if (source === colorsSource) return;
         colorsSource = source;
-        const custom = { wildcard: parseColors(wildcard), ...parseColors(own) };
+        choice = readChoice();
+        const palettes = window.phnColorMenu.PALETTES;
+        const name = palettes[choice.palette] ? choice.palette : "default";
+        const base = name === "default" ? { wildcard: parseColors(wildcard), ...parseColors(own) } : palettes[name].colors;
+        const picked = isObject(choice.colors[name]) ? choice.colors[name] : {};
+        const at = (value, i) => {
+            const color = Array.isArray(value) ? value[i] : value;
+            return typeof color === "string" && CSS.supports("color", color) ? color : null;
+        };
         colors = {};
         for (const kind of Object.keys(COLORS)) {
-            const value = custom[kind];
-            const pair = Array.isArray(value) ? value : [value, value];
-            colors[kind] = COLORS[kind].map((color, i) => (typeof pair[i] === "string" && CSS.supports("color", pair[i]) ? pair[i] : color));
+            colors[kind] = COLORS[kind].map((color, i) => at(picked[kind], i) || at(base[kind], i) || color);
         }
     }
+
+    // Any CSS color as "#rrggbb"
+    const pen = document.createElement("canvas").getContext("2d");
+    function toHex(color) {
+        pen.fillStyle = "#000";
+        pen.fillStyle = color;
+        const m = pen.fillStyle.match(/^rgba\((\d+), (\d+), (\d+)/);
+        return m ? "#" + m.slice(1).map((v) => (+v).toString(16).padStart(2, "0")).join("") : pen.fillStyle;
+    }
+
+    // --- color menu ------------------------------------------------------------
+    // The WebUI of an older version has no palette option, and no address to save it.
+    const menuApi = {
+        theme() {
+            for (const state of attached) return state.theme;
+            return document.body.classList.contains("dark") ? 0 : 1;
+        },
+        color: (kind, theme) => toHex(colors[kind][theme]),
+        choice: () => JSON.parse(JSON.stringify(choice)),
+        choose(next) {
+            opts[activeHosts()[0].prefix + "palette"] = JSON.stringify(next);
+            readColors();
+            renderAll();
+        },
+        save() {
+            const name = activeHosts()[0].prefix + "palette";
+            return fetch("./prompt-highlight/" + name, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: opts[name],
+                keepalive: true,
+            }).then((r) => {
+                if (!r.ok) throw new Error("HTTP " + r.status);
+            });
+        },
+    };
 
     // 0 = dark, 1 = light, from the text color of the box. The page background cannot tell: Gradio
     // paints it after the system preference, even with the other theme chosen in the WebUI.
@@ -191,9 +244,21 @@ textarea.phn-on::placeholder {
         return null;
     }
 
-    // Extensions that hand the model a JSON layout with its # colors, told by an option of theirs.
-    const LAYOUT_OPTIONS = { moss: "moss_image_regional_lora", ming: "ming_img2img_reference" };
-    const keptLayouts = () => Object.keys(LAYOUT_OPTIONS).filter((name) => option(LAYOUT_OPTIONS[name]) !== undefined);
+    // Extensions that hand the model a JSON layout with its # colors, told by an option of theirs, or by their
+    // accordion: Ming-Image has no option on reForge. Gradio's config lists it before it is mounted.
+    const LAYOUT_OWNERS = {
+        moss: { option: "moss_image_regional_lora", label: "MOSS-Image" },
+        ming: { option: "ming_img2img_reference", label: "Ming-Image" },
+    };
+    let accordions = null;
+    function keptLayouts() {
+        if (!accordions) {
+            const all = (window.gradio_config && window.gradio_config.components) || [];
+            accordions = new Set(all.filter((c) => c.type === "accordion" && c.props).map((c) => c.props.label));
+        }
+        return Object.keys(LAYOUT_OWNERS).filter((name) =>
+            option(LAYOUT_OWNERS[name].option) !== undefined || accordions.has(LAYOUT_OWNERS[name].label));
+    }
 
     // A hex color is drawn on itself, with black or white text.
     function hexStyle(hex) {
@@ -213,6 +278,7 @@ textarea.phn-on::placeholder {
         const emphasis = option("emphasis") !== "None";
         const tokens = window.phnParser.parse(text, { comments: option("enable_prompt_comments") !== false, layouts: keptLayouts(), emphasis });
         const phraseColors = new Map();
+        const shades = [toHex(colors.weight_up[theme]), toHex(colors.weight_down[theme])];
         const parts = [];
         for (const token of tokens) {
             let style = "";
@@ -231,7 +297,7 @@ textarea.phn-on::placeholder {
             const change = token.weight - 1;
             if (weights && token.kind !== "comment" && !(syntax && token.kind === "hex") && Math.abs(change) > 0.001) {
                 const alpha = Math.min(0.1 + Math.abs(change) * 0.4, 0.45).toFixed(2);
-                style += "background-color:rgba(" + (change > 0 ? WEIGHT_UP : WEIGHT_DOWN) + "," + alpha + ");";
+                style += "background-color:" + shades[change > 0 ? 0 : 1] + Math.round(alpha * 255).toString(16).padStart(2, "0") + ";";
             }
             const last = parts[parts.length - 1];
             if (last && last.style === style) last.text += text.slice(token.start, token.end);
@@ -286,7 +352,7 @@ textarea.phn-on::placeholder {
             content.style.transform = "translate(" + -textarea.scrollLeft + "px," + -textarea.scrollTop + "px)";
         }
 
-        const state = { textarea, layer, value: null, disabled: null, frame: 0 };
+        const state = { textarea, layer, theme, value: null, disabled: null, frame: 0 };
         state.render = () => {
             const cs = getComputedStyle(textarea);
             for (const name of COPIED_STYLES) content.style[name] = cs[name];
@@ -343,6 +409,7 @@ textarea.phn-on::placeholder {
         const old = hosts.find(isOld);
         if (!hosts.length || old) {
             if (attached.size) detachAll();
+            window.phnColorMenu.unmount();
             if (old && hosts.length > 1 && !warned) {
                 warned = true;
                 console.warn("[Prompt Highlight] The Live Tag Colorizer of " + old.name + " is on, so nothing is colored here. " +
@@ -354,6 +421,8 @@ textarea.phn-on::placeholder {
         if (dark !== wasDark) detachAll();   // theme switched: the text color has to be read again
         wasDark = dark;
         readColors();
+        if (setting("palette") !== undefined) window.phnColorMenu.mount(menuApi);
+        else window.phnColorMenu.unmount();
         askGroupColors();
         const tagsChanged = refreshTagMap();
         const embeddingsChanged = refreshEmbeddings();
