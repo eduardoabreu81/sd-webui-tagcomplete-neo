@@ -5,7 +5,7 @@
 [![Forge Neo](https://img.shields.io/badge/Forge-Neo-blue)](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo)
 [![reForge](https://img.shields.io/badge/reForge-Gradio_6-blue)](https://github.com/Panchovix/stable-diffusion-webui-reForge)
 [![Gradio](https://img.shields.io/badge/Gradio-4.39+_%7C_6-orange)](https://gradio.app/)
-[![Version](https://img.shields.io/badge/Version-0.7.0-brightgreen)](https://github.com/eduardoabreu81/sd-webui-tagcomplete-neo)
+[![Version](https://img.shields.io/badge/Version-0.8.0-brightgreen)](https://github.com/eduardoabreu81/sd-webui-tagcomplete-neo)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 > **Extension for [Stable Diffusion WebUI Forge - Neo](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo) and [reForge](https://github.com/Panchovix/stable-diffusion-webui-reForge)**
@@ -32,13 +32,16 @@ Fork of [a1111-sd-webui-tagcomplete](https://github.com/DominikDoom/a1111-sd-web
 
 ## 🆕 What's New
 
-### v0.7.0 - Live Tag Colorizer: Syntax and Weights
+### v0.8.0 - Live Tag Colorizer: Color Menu
 
-- **The syntax is colored too** - weights, prompt editing, `BREAK` / `AND`, LoRAs, wildcards, variants and comments, each in its own color, and an unmatched bracket is underlined
-- **Weights you can see** - the text is shaded by its final weight: warm above 1, cool below 1
-- **Hires. fix prompts** - the colorizer now covers these boxes as well
-- **The hint of an empty prompt box is back** - it disappeared while the colorizer was on
-- **Right colors for your theme** - dark and light colors were swapped when the WebUI theme differed from the system theme
+- **A menu to pick the colors** - with the **Live Tag Colorizer** on, a palette button below **Generate** opens it. Use the color picker, or type the color as `#0b66b0` or as RGB, and the prompt changes while you pick. No JSON needed
+- **Everything is in it** - the syntax, the shades of the weights, the embeddings and the tag categories, and the autocomplete suggestions take the same tag colors
+- **Tag colors easier to read** - the faint ones, such as general and meta tags on the light theme and artists on the dark one, are now stronger. If you had changed the color map, yours is kept
+- **Dark and Light** - each one has its own colors, and you can edit either at any time
+- **Save your themes** - keep your colors under a name and change from one to another. Default and High contrast come ready
+- **Saved by itself** - no **Apply settings**, and the colors you already have in Settings are still used
+- **Right colors for `e621_sfw`** - this list now uses the category colors of e621, not the ones of Danbooru
+- **Hex colors in layouts** - in a JSON layout for [MOSS-Image](https://github.com/eduardoabreu81/moss-image-forge-neo) or [Ming-Image](https://github.com/eduardoabreu81/ming-image-forge-neo), `#D23A2F` is painted in its own color instead of looking like a comment. In any other prompt the WebUI still cuts the text at `#`, and it is shown that way
 
 Full version history: [Changelog](https://github.com/eduardoabreu81/sd-webui-tagcomplete-neo/wiki/Changelog) on the wiki.
 
