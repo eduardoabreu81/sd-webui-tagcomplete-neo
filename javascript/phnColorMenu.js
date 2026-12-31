@@ -3,7 +3,8 @@
 //   api.theme()             0 = dark, 1 = light
 //   api.color(kind, theme)  "#rrggbb" in use now
 //   api.tags()              { name, categories } of the tag list, or null
-//   api.choice()            { palette, colors: { palette: { kind: [dark, light] } } }
+//   api.choice()            { palette, colors: { palette: { kind: [dark, light] } }, themes: { "my:Name": palette } }
+//                           a theme saved by the user is a palette named "my:...", on top of one of PALETTES
 //   api.choose(choice)      draws with it at once
 //   api.save()              promise, rejected when the WebUI did not keep it
 // Prompt Studio Neo and TagComplete Neo ship this file too, byte for byte (tests/copies.test.mjs).
@@ -98,9 +99,60 @@
     display: none;
 }
 
-#phn-menu select {
+#phn-menu .phn-menu-bar {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+
+#phn-menu .phn-menu-bar[hidden] {
+    display: none;
+}
+
+#phn-menu .phn-menu-button-plain {
+    flex: none;
+    padding: 5px 10px;
+    border: 1px solid var(--border-color-primary, #888);
+    border-radius: 6px;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+}
+
+#phn-menu .phn-menu-side {
+    flex: 1;
+}
+
+#phn-menu .phn-menu-side[aria-pressed="true"] {
+    border-color: var(--body-text-color, CanvasText);
+    background: var(--body-text-color, CanvasText);
+    color: var(--background-fill-primary, Canvas);
+    font-weight: 600;
+}
+
+#phn-menu .phn-menu-name {
+    flex: 1;
+    min-width: 0;
     box-sizing: border-box;
-    width: 100%;
+    margin: 0;
+    padding: 5px 8px;
+    border: 1px solid var(--border-color-primary, #888);
+    border-radius: 6px;
+    background: var(--input-background-fill, Canvas);
+    color: inherit;
+    font: inherit;
+}
+
+#phn-menu .phn-menu-name.phn-menu-bad {
+    border-color: #d33;
+    outline: 1px solid #d33;
+}
+
+#phn-menu select {
+    flex: 1;
+    min-width: 0;
+    box-sizing: border-box;
     padding: 6px 8px;
     border: 1px solid var(--border-color-primary, #888);
     border-radius: 6px;
@@ -179,11 +231,11 @@
     outline: 1px solid #d33;
 }
 
+/* on the box of the theme being edited, which may not be the one of the WebUI */
 #phn-menu code {
-    padding: 0 2px;
+    padding: 0 5px;
     border: 0;
-    border-radius: 2px;
-    background: none;
+    border-radius: 3px;
     color: inherit;
     font: 13px var(--font-mono, monospace);
 }
@@ -210,24 +262,19 @@
     font-size: 13px;
 }
 
-#phn-menu .phn-menu-reset {
-    flex: none;
-    padding: 3px 9px;
-    border: 1px solid var(--border-color-primary, #888);
-    border-radius: 5px;
-    background: none;
-    color: inherit;
-    font: inherit;
-    cursor: pointer;
-}
 `;
 
     const escapeHtml = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
     const isOpen = () => !!menu && !menu.hidden;
 
     let api = null, menu = null, opener = null, saveTimer = 0, saveFailed = false, shownTheme = null, shownTags = null;
+    let editing = 0;   // the theme whose colors are in the menu: 0 = dark, 1 = light
+    let message = "";
+    const MAX_THEMES = 20;
+    const BOXES = [["#1f2937", "#f3f4f6"], ["#ffffff", "#1f2937"]];   // background and text of the samples
 
-    const paletteOf = (choice) => (PALETTES[choice.palette] ? choice.palette : "default");
+    const isMine = (choice, name) => name.startsWith("my:") && Object.hasOwn(choice.themes, name);
+    const paletteOf = (choice) => (Object.hasOwn(PALETTES, choice.palette) || isMine(choice, choice.palette) ? choice.palette : "default");
 
     // the colors picked by hand in the palette in use
     function picked(choice, create) {
@@ -238,6 +285,7 @@
 
     function change(edit) {
         const choice = api.choice();
+        message = "";
         edit(choice);
         api.choose(choice);
         paint();
@@ -254,7 +302,7 @@
     }
 
     function setPicked(kind, color) {
-        const theme = api.theme();
+        const theme = editing;
         change((choice) => {
             const own = picked(choice, true);
             const pair = own[kind] || [null, null];
@@ -266,9 +314,18 @@
 
     function paint() {
         if (!isOpen()) return;
-        const choice = api.choice(), own = picked(choice), theme = api.theme();
-        shownTheme = theme;
-        menu.querySelector("select").value = paletteOf(choice);
+        const choice = api.choice(), own = picked(choice), theme = editing, name = paletteOf(choice);
+        shownTheme = api.theme();
+        paintThemes(choice);
+        menu.querySelector("select").value = name;
+        menu.querySelectorAll(".phn-menu-side").forEach((side, i) => side.setAttribute("aria-pressed", String(i === theme)));
+        const reset = menu.querySelector(".phn-menu-reset");
+        if (reset.dataset.name !== name) {
+            reset.dataset.name = name;
+            reset.dataset.sure = "";
+        }
+        reset.textContent = !isMine(choice, name) ? "Reset colors" : reset.dataset.sure ? "Click again to delete" : "Delete theme";
+        reset.title = isMine(choice, name) ? "Delete this saved theme" : "Back to the first colors, dark and light";
         for (const row of menu.querySelectorAll(".phn-menu-row")) {
             const kind = row.dataset.kind, color = api.color(kind, theme);
             const input = row.querySelector('input[type="color"]'), sample = row.querySelector("code");
@@ -280,12 +337,70 @@
                 value.classList.remove("phn-menu-bad");
             }
             row.classList.toggle("phn-menu-changed", !!(own[kind] && own[kind][theme]));
-            if (kind.startsWith("weight_")) sample.style.backgroundColor = color + "59";   // 35%
-            else sample.style.color = color;
+            const shade = kind.startsWith("weight_");
+            sample.style.backgroundColor = BOXES[theme][0];
+            sample.style.backgroundImage = shade ? "linear-gradient(" + color + "59," + color + "59)" : "none";   // 35%
+            sample.style.color = shade ? BOXES[theme][1] : color;
         }
         menu.querySelector(".phn-menu-note").textContent = saveFailed
             ? "Not saved: these colors last until the page is reloaded"
-            : "Editing the " + (theme ? "light" : "dark") + " theme";
+            : message || (theme === shownTheme ? "Your prompt shows these colors" : "For the " + (theme ? "light" : "dark") + " WebUI theme");
+    }
+
+    // The saved themes come after the ready-made palettes.
+    function paintThemes(choice) {
+        const group = menu.querySelector("optgroup"), names = Object.keys(choice.themes).sort((a, b) => a.localeCompare(b));
+        if (group.dataset.names === JSON.stringify(names)) return;
+        group.dataset.names = JSON.stringify(names);
+        group.hidden = !names.length;
+        group.replaceChildren(...names.map((name) => new Option(name.slice(3), name)));
+    }
+
+    function askName(show) {
+        const bar = menu.querySelector(".phn-menu-new"), field = bar.querySelector("input");
+        bar.hidden = !show;
+        field.value = "";
+        field.classList.remove("phn-menu-bad");
+        if (show) field.focus();
+    }
+
+    // The colors in the menu, under a name. A ready-made palette goes back to its first colors: what was picked
+    // on it is in the saved theme now.
+    function saveTheme() {
+        const field = menu.querySelector(".phn-menu-name"), label = field.value.trim().replace(/\s+/g, " "), name = "my:" + label;
+        const choice = api.choice(), from = paletteOf(choice);
+        const problem = !label ? "Type a name for the theme"
+            : Object.hasOwn(choice.themes, name) ? "There is a theme with this name"
+            : Object.keys(choice.themes).length >= MAX_THEMES ? "There is room for " + MAX_THEMES + " themes: delete one first" : "";
+        if (problem) {
+            message = problem;
+            field.classList.add("phn-menu-bad");
+            field.focus();
+            paint();
+            return;
+        }
+        change((next) => {
+            next.colors[name] = JSON.parse(JSON.stringify(picked(next)));
+            next.themes[name] = isMine(next, from) ? next.themes[from] : from;
+            if (!isMine(next, from)) delete next.colors[from];
+            next.palette = name;
+        });
+        askName(false);
+    }
+
+    function resetOrDelete(button) {
+        const choice = api.choice(), name = paletteOf(choice);
+        if (isMine(choice, name) && !button.dataset.sure) {
+            button.dataset.sure = "1";
+            paint();
+            return;
+        }
+        change((next) => {
+            delete next.colors[name];
+            if (!isMine(next, name)) return;
+            next.palette = next.themes[name];
+            delete next.themes[name];
+        });
     }
 
     // "#0b66b0", "0b66b0", "#06b", "rgb(11, 102, 176)" or "11, 102, 176" as "#rrggbb"; null for anything else
@@ -330,15 +445,32 @@
         menu.hidden = true;
         menu.setAttribute("role", "dialog");
         menu.setAttribute("aria-label", "Prompt colors");
-        menu.innerHTML = '<select aria-label="Palette">' +
+        const plain = 'type="button" class="phn-menu-button-plain ';
+        menu.innerHTML = '<div class="phn-menu-bar" role="group" aria-label="Colors for the theme">' +
+            "<button " + plain + 'phn-menu-side">Dark</button><button ' + plain + 'phn-menu-side">Light</button></div>' +
+            '<div class="phn-menu-bar"><select aria-label="Color theme">' +
             Object.keys(PALETTES).map((name) => '<option value="' + name + '">' + PALETTES[name].label + "</option>").join("") +
-            '</select><div class="phn-menu-rows">' +
+            '<optgroup label="My themes" hidden></optgroup></select><button ' + plain + 'phn-menu-save">Save as\u2026</button></div>' +
+            '<div class="phn-menu-bar phn-menu-new" hidden><input type="text" class="phn-menu-name" maxlength="40" autocomplete="off" ' +
+            'placeholder="Theme name" aria-label="Theme name"><button ' + plain + 'phn-menu-confirm">Save</button></div>' +
+            '<div class="phn-menu-rows">' +
             '</div><div class="phn-menu-foot"><span class="phn-menu-note" role="status"></span>' +
-            '<button type="button" class="phn-menu-reset" title="Back to the colors of this palette, in both themes">Reset colors</button></div>';
+            "<button " + plain + 'phn-menu-reset"></button></div>';
         document.body.appendChild(menu);
 
         menu.querySelector("select").addEventListener("change", (e) => change((choice) => { choice.palette = e.target.value; }));
-        menu.querySelector(".phn-menu-reset").addEventListener("click", () => change((choice) => { delete choice.colors[paletteOf(choice)]; }));
+        menu.querySelector(".phn-menu-reset").addEventListener("click", (e) => resetOrDelete(e.currentTarget));
+        menu.querySelectorAll(".phn-menu-side").forEach((side, i) => side.addEventListener("click", () => {
+            editing = i;
+            paint();
+        }));
+        menu.querySelector(".phn-menu-save").addEventListener("click", () => askName(menu.querySelector(".phn-menu-new").hidden));
+        menu.querySelector(".phn-menu-confirm").addEventListener("click", saveTheme);
+        menu.querySelector(".phn-menu-name").addEventListener("keydown", (e) => {
+            if (e.key !== "Enter") return;
+            e.preventDefault();
+            saveTheme();
+        });
         const rows = menu.querySelector(".phn-menu-rows");
         rows.addEventListener("input", (e) => {
             if (e.target.type === "color") setPicked(e.target.closest(".phn-menu-row").dataset.kind, e.target.value);
@@ -390,6 +522,10 @@
         opener = button;
         menu.hidden = false;
         button.setAttribute("aria-expanded", "true");
+        editing = api.theme();
+        message = "";
+        menu.querySelector(".phn-menu-reset").dataset.sure = "";
+        askName(false);
         buildRows();
         paint();
         place();
@@ -430,7 +566,10 @@
         }
         if (isOpen()) {
             if (!opener.isConnected || opener.offsetParent === null) close();
-            else if (shownTheme !== api.theme()) paint();
+            else if (shownTheme !== api.theme()) {
+                editing = api.theme();
+                paint();
+            }
         }
     }
 

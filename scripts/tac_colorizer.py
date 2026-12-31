@@ -92,14 +92,16 @@ KINDS = {"bracket", "number", "edit", "keyword", "net", "netname", "wildcard", "
          "embedding"}
 RE_TAG = re.compile(r"tag:[\w .()-]{1,60}:-?\d{1,3}")  # tag:<list>:<category>
 RE_NAME = re.compile(r"[a-z]{1,20}")
+RE_MINE = re.compile(r"my:[^\x00-\x1f\x7f]{1,40}")  # a theme saved by the user
 RE_COLOR = re.compile(r"#[0-9a-f]{6}")
 
 
 def clean_palette(data):
     """The choice in the only shape the menu writes, or ValueError:
-    {"palette": name, "colors": {name: {kind: [dark, light]}}}, each color "#rrggbb" or None."""
+    {"palette": name, "colors": {name: {kind: [dark, light]}}, "themes": {"my:Name": palette}}, each color
+    "#rrggbb" or None."""
     def name(value):
-        if not isinstance(value, str) or not RE_NAME.fullmatch(value):
+        if not isinstance(value, str) or not (RE_NAME.fullmatch(value) or RE_MINE.fullmatch(value)):
             raise ValueError("bad palette name")
         return value
 
@@ -108,8 +110,14 @@ def clean_palette(data):
             raise ValueError("bad color")
         return value
 
-    if not isinstance(data, dict) or not isinstance(data.get("colors"), dict) or len(data["colors"]) > 20:
+    if not isinstance(data, dict) or not isinstance(data.get("colors"), dict) or len(data["colors"]) > 30:
         raise ValueError("bad palette")
+    themes = data.get("themes", {})
+    if not isinstance(themes, dict) or len(themes) > 20:
+        raise ValueError("bad themes")
+    for theme, palette in themes.items():
+        if not RE_MINE.fullmatch(theme) or not isinstance(palette, str) or not RE_NAME.fullmatch(palette):
+            raise ValueError("bad theme")
     colors = {}
     for palette, kinds in data["colors"].items():
         if not isinstance(kinds, dict) or not all(kind in KINDS or RE_TAG.fullmatch(kind) for kind in kinds):
@@ -117,7 +125,7 @@ def clean_palette(data):
         if any(not isinstance(pair, list) or len(pair) != 2 for pair in kinds.values()):
             raise ValueError("bad pair")
         colors[name(palette)] = {kind: [color(c) for c in pair] for kind, pair in kinds.items()}
-    return {"palette": name(data.get("palette")), "colors": colors}
+    return {"palette": name(data.get("palette")), "colors": colors, "themes": themes}
 
 
 def add_palette_route(_demo, app):
@@ -127,7 +135,7 @@ def add_palette_route(_demo, app):
         if request.headers.get("content-type", "").split(";")[0].strip() != "application/json":
             raise HTTPException(status_code=415)
         body = await request.body()
-        if len(body) > 20000:
+        if len(body) > 60000:
             raise HTTPException(status_code=413)
         try:
             value = json.dumps(clean_palette(json.loads(body)))

@@ -78,7 +78,7 @@ textarea.phn-on::placeholder {
     ];
 
     const attached = new Set();
-    let colorsSource = null, colors = COLORS, choice = { palette: "default", colors: {} };
+    let colorsSource = null, colors = COLORS, choice = { palette: "default", colors: {}, themes: {} };
     let palette = "default", picked = {};
     let colorMapSource = null, colorMap = null;
     const strongColors = new Map();
@@ -114,7 +114,11 @@ textarea.phn-on::placeholder {
     function readChoice() {
         const saved = parseColors(setting("palette"));
         const valid = isObject(saved) ? saved : {};
-        return { palette: String(valid.palette || "default"), colors: isObject(valid.colors) ? valid.colors : {} };
+        return {
+            palette: String(valid.palette || "default"),
+            colors: isObject(valid.colors) ? valid.colors : {},
+            themes: isObject(valid.themes) ? valid.themes : {},
+        };
     }
 
     // From the strongest: picked in the menu, the palette of the menu, the JSON in Settings, the default.
@@ -126,9 +130,13 @@ textarea.phn-on::placeholder {
         colorsSource = source;
         choice = readChoice();
         const palettes = window.phnColorMenu.PALETTES;
-        palette = palettes[choice.palette] ? choice.palette : "default";
+        // a theme saved in the menu stands on one of the palettes
+        const saved = Object.hasOwn(choice.themes, choice.palette);
+        const ground = saved ? choice.themes[choice.palette] : choice.palette;
+        palette = Object.hasOwn(palettes, ground) ? ground : "default";
         const base = palette === "default" ? { wildcard: parseColors(wildcard), ...parseColors(own) } : palettes[palette].colors;
-        picked = isObject(choice.colors[palette]) ? choice.colors[palette] : {};
+        const mine = choice.colors[saved ? choice.palette : palette];
+        picked = isObject(mine) ? mine : {};
         const at = (value, i) => {
             const color = Array.isArray(value) ? value[i] : value;
             return typeof color === "string" && CSS.supports("color", color) ? color : null;
