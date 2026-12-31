@@ -720,6 +720,37 @@ def write_temp_files(skip_wildcard_refresh = False):
 write_temp_files()
 
 # Register autocomplete options
+# Colors of the older default map that were hard to read on the prompt box, and what they became.
+OLD_COLORS = {
+    ("red", "maroon"): ["#ff6161", "maroon"],
+    ("lightblue", "dodgerblue"): ["lightblue", "#006cd6"],
+    ("indianred", "firebrick"): ["#d77d7d", "firebrick"],
+    ("orange", "darkorange"): ["orange", "#a85c00"],
+    ("gray", "dimgray"): ["#969696", "dimgray"],
+    ("gold", "goldenrod"): ["gold", "#8c6a15"],
+    ("tomato", "darksalmon"): ["tomato", "#bf4820"],
+    ("seagreen", "darkseagreen"): ["#38aa6a", "#487948"],
+    ("#60d160", "#3d9d3d"): ["#60d160", "#317e31"],
+    ("#fff956", "#918e2e"): ["#fff956", "#747225"],
+    ("#cf5bbe", "#6c1e6c"): ["#d673c7", "#6c1e6c"],
+    ("#3c8ad9", "#1e5e93"): ["#589bde", "#1e5e93"],
+    ("#7871d0", "#392f7d"): ["#938eda", "#392f7d"],
+    ("#df3647", "#8e1c2b"): ["#e8717d", "#8e1c2b"],
+}
+
+
+def update_colormap(default):
+    """Settings saves every value, so a map nobody edited would keep the older default forever: it moves to the
+    new one. A map with any color of the user's own is left alone."""
+    try:
+        saved, new = json.loads(shared.opts.data.get("tac_colormap", "")), json.loads(default)
+        moved = {name: {cat: OLD_COLORS.get(tuple(pair), pair) for cat, pair in cats.items()} for name, cats in saved.items()}
+    except (ValueError, TypeError, AttributeError):
+        return
+    if moved != saved and all(new.get(name) == cats for name, cats in moved.items()):
+        shared.opts.data["tac_colormap"] = default
+
+
 def on_ui_settings():
     TAC_SECTION = ("tac", "Tag Autocomplete")
 
@@ -828,54 +859,63 @@ def on_ui_settings():
     colorDefault = """\
 {
     "danbooru": {
-        "-1": ["red", "maroon"],
-        "0": ["lightblue", "dodgerblue"],
-        "1": ["indianred", "firebrick"],
+        "-1": ["#ff6161", "maroon"],
+        "0": ["lightblue", "#006cd6"],
+        "1": ["#d77d7d", "firebrick"],
         "3": ["violet", "darkorchid"],
         "4": ["lightgreen", "darkgreen"],
-        "5": ["orange", "darkorange"]
+        "5": ["orange", "#a85c00"]
+    },
+    "gelbooru": {
+        "-1": ["#ff6161", "maroon"],
+        "0": ["lightblue", "#006cd6"],
+        "1": ["#d77d7d", "firebrick"],
+        "3": ["violet", "darkorchid"],
+        "4": ["lightgreen", "darkgreen"],
+        "5": ["orange", "#a85c00"],
+        "6": ["#969696", "dimgray"]
     },
     "e621": {
-        "-1": ["red", "maroon"],
-        "0": ["lightblue", "dodgerblue"],
-        "1": ["gold", "goldenrod"],
+        "-1": ["#ff6161", "maroon"],
+        "0": ["lightblue", "#006cd6"],
+        "1": ["gold", "#8c6a15"],
         "3": ["violet", "darkorchid"],
         "4": ["lightgreen", "darkgreen"],
-        "5": ["tomato", "darksalmon"],
-        "6": ["red", "maroon"],
+        "5": ["tomato", "#bf4820"],
+        "6": ["#ff6161", "maroon"],
         "7": ["whitesmoke", "black"],
-        "8": ["seagreen", "darkseagreen"]
+        "8": ["#38aa6a", "#487948"]
     },
     "derpibooru": {
-        "-1": ["red", "maroon"],
-        "0": ["#60d160", "#3d9d3d"],
-        "1": ["#fff956", "#918e2e"],
+        "-1": ["#ff6161", "maroon"],
+        "0": ["#60d160", "#317e31"],
+        "1": ["#fff956", "#747225"],
         "3": ["#fd9961", "#a14c2e"],
-        "4": ["#cf5bbe", "#6c1e6c"],
-        "5": ["#3c8ad9", "#1e5e93"],
+        "4": ["#d673c7", "#6c1e6c"],
+        "5": ["#589bde", "#1e5e93"],
         "6": ["#a6a6a6", "#555555"],
         "7": ["#47abc1", "#1f6c7c"],
-        "8": ["#7871d0", "#392f7d"],
-        "9": ["#df3647", "#8e1c2b"],
+        "8": ["#938eda", "#392f7d"],
+        "9": ["#e8717d", "#8e1c2b"],
         "10": ["#c98f2b", "#7b470e"],
         "11": ["#e87ebe", "#a83583"]
     },
     "danbooru_e621_merged": {
-        "-1": ["red", "maroon"],
-        "0": ["lightblue", "dodgerblue"],
-        "1": ["indianred", "firebrick"],
+        "-1": ["#ff6161", "maroon"],
+        "0": ["lightblue", "#006cd6"],
+        "1": ["#d77d7d", "firebrick"],
         "3": ["violet", "darkorchid"],
         "4": ["lightgreen", "darkgreen"],
-        "5": ["orange", "darkorange"],
-        "6": ["red", "maroon"],
-        "7": ["lightblue", "dodgerblue"],
-        "8": ["gold", "goldenrod"],
-        "9": ["gold", "goldenrod"],
+        "5": ["orange", "#a85c00"],
+        "6": ["#ff6161", "maroon"],
+        "7": ["lightblue", "#006cd6"],
+        "8": ["gold", "#8c6a15"],
+        "9": ["gold", "#8c6a15"],
         "10": ["violet", "darkorchid"],
         "11": ["lightgreen", "darkgreen"],
-        "12": ["tomato", "darksalmon"],
+        "12": ["tomato", "#bf4820"],
         "14": ["whitesmoke", "black"],
-        "15": ["seagreen", "darkseagreen"]
+        "15": ["#38aa6a", "#487948"]
     }
 }\
 """
@@ -888,6 +928,7 @@ def on_ui_settings():
     except AttributeError:
         shared.opts.add_option("tac_keymap", shared.OptionInfo(keymapDefault, keymapLabel, gr.Textbox, section=TAC_SECTION))
         shared.opts.add_option("tac_colormap", shared.OptionInfo(colorDefault, colorLabel, gr.Textbox, section=TAC_SECTION))
+    update_colormap(colorDefault)
 
     shared.opts.add_option("tac_refreshTempFiles", shared.OptionInfo("Refresh TAC temp files", "Refresh internal temp files", gr.HTML, {}, refresh=refresh_temp_files, section=TAC_SECTION))
 

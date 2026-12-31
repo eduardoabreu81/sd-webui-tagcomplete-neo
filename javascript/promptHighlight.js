@@ -11,7 +11,8 @@
     "use strict";
 
     if (window.promptHighlight) return;
-    window.promptHighlight = true;
+    // for the suggestions of TagComplete Neo and Prompt Studio Neo
+    window.promptHighlight = { tagColor: (category, theme) => categoryColor(category, theme) };
 
     const BOX_IDS = ["txt2img_prompt", "txt2img_neg_prompt", "img2img_prompt", "img2img_neg_prompt", "hires_prompt", "hires_neg_prompt"];
     // [dark theme, light theme]; the phn_colors setting and the color menu override any of them
@@ -28,6 +29,7 @@
         error: ["#ff7b72", "#c62828"],
         weight_up: ["#ff6e5a", "#ff6e5a"],
         weight_down: ["#4696ff", "#4696ff"],
+        embedding: ["#b0c4de", "#2b5797"],
     };
     const COPIED_STYLES = ["fontFamily", "fontSize", "fontWeight", "fontStyle", "fontStretch", "fontKerning", "fontFeatureSettings",
         "lineHeight", "letterSpacing", "wordSpacing", "textTransform", "textIndent", "textAlign", "direction", "tabSize", "wordBreak",
@@ -77,6 +79,9 @@ textarea.phn-on::placeholder {
 
     const attached = new Set();
     let colorsSource = null, colors = COLORS, choice = { palette: "default", colors: {} };
+    let palette = "default", picked = {};
+    let colorMapSource = null, colorMap = null;
+    const strongColors = new Map();
     let tagMap = null, tagMapSize = -1;
     let embeddingNames = null, embeddingSource = null, embeddingSize = -1;
     let groupColors = null, groupColorsAsked = false;
@@ -121,9 +126,9 @@ textarea.phn-on::placeholder {
         colorsSource = source;
         choice = readChoice();
         const palettes = window.phnColorMenu.PALETTES;
-        const name = palettes[choice.palette] ? choice.palette : "default";
-        const base = name === "default" ? { wildcard: parseColors(wildcard), ...parseColors(own) } : palettes[name].colors;
-        const picked = isObject(choice.colors[name]) ? choice.colors[name] : {};
+        palette = palettes[choice.palette] ? choice.palette : "default";
+        const base = palette === "default" ? { wildcard: parseColors(wildcard), ...parseColors(own) } : palettes[palette].colors;
+        picked = isObject(choice.colors[palette]) ? choice.colors[palette] : {};
         const at = (value, i) => {
             const color = Array.isArray(value) ? value[i] : value;
             return typeof color === "string" && CSS.supports("color", color) ? color : null;
@@ -143,6 +148,28 @@ textarea.phn-on::placeholder {
         return m ? "#" + m.slice(1).map((v) => (+v).toString(16).padStart(2, "0")).join("") : pen.fillStyle;
     }
 
+    const channels = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+    function luminance(hex) {
+        const [r, g, b] = channels(hex).map((v) => (v <= 10 ? v / 3294.6 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    }
+
+    // The color moved towards white (dark theme) or black (light theme) until it has that contrast with the box.
+    function strengthen(color, theme, contrast) {
+        const key = color + theme;
+        if (strongColors.has(key)) return strongColors.get(key);
+        const box = luminance(theme ? "#ffffff" : "#27272a"), end = theme ? 0 : 255;
+        const start = channels(toHex(color));
+        let hex = toHex(color);
+        for (let step = 1; step <= 20; step++) {
+            const own = luminance(hex);
+            if ((Math.max(own, box) + 0.05) / (Math.min(own, box) + 0.05) >= contrast) break;
+            hex = "#" + start.map((v) => Math.round(v + (end - v) * step / 20).toString(16).padStart(2, "0")).join("");
+        }
+        strongColors.set(key, hex);
+        return hex;
+    }
+
     // --- color menu ------------------------------------------------------------
     // The WebUI of an older version has no palette option, and no address to save it.
     const menuApi = {
@@ -150,7 +177,14 @@ textarea.phn-on::placeholder {
             for (const state of attached) return state.theme;
             return document.body.classList.contains("dark") ? 0 : 1;
         },
-        color: (kind, theme) => toHex(colors[kind][theme]),
+        color(kind, theme) {
+            return toHex(kind.startsWith("tag:") ? categoryColor(kind.split(":").pop(), theme) : colors[kind][theme]);
+        },
+        // the tag list in use and its categories, or null without TagComplete Neo and Prompt Studio Neo
+        tags() {
+            const list = tagList();
+            return list && { name: list.name, categories: Object.keys(list.map) };
+        },
         choice: () => JSON.parse(JSON.stringify(choice)),
         choose(next) {
             opts[activeHosts()[0].prefix + "palette"] = JSON.stringify(next);
@@ -180,8 +214,6 @@ textarea.phn-on::placeholder {
     }
 
     // --- tag categories, from TagComplete Neo or Prompt Studio Neo -------------
-    const cssColor = (name, fallback) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
-
     // The tag list is loaded on the first use of the autocomplete, so its size is checked at every pass.
     function refreshTagMap() {
         const list = typeof allTags !== "undefined" && Array.isArray(allTags) ? allTags : [];
@@ -222,12 +254,33 @@ textarea.phn-on::placeholder {
             .catch(() => {});
     }
 
+    // The colors for the tag file in use: { name, map }. A variant takes those of its list: e621_sfw has the
+    // categories of e621.
+    function tagList() {
+        const source = option("tac_colormap");
+        if (source !== colorMapSource) {
+            colorMapSource = source;
+            const parsed = parseColors(source);
+            colorMap = isObject(parsed) ? parsed : null;
+        }
+        if (!colorMap) return null;
+        const file = String(option("tac_tagFile") || "danbooru").split(".")[0];
+        const name = Object.keys(colorMap).filter((key) => file === key || file.startsWith(key + "_"))
+            .sort((a, b) => b.length - a.length)[0] || "danbooru";
+        return isObject(colorMap[name]) ? { name, map: colorMap[name] } : null;
+    }
+
     function categoryColor(category, theme) {
-        const config = typeof TAC_CFG !== "undefined" ? TAC_CFG : null;
-        if (!config || !config.colorMap) return null;
-        const map = config.colorMap[String(config.tagFile || "danbooru").split(".")[0]] || config.colorMap.danbooru;
-        const pair = map && (map[category] || map["-1"]);
-        return pair ? pair[theme] : null;
+        const list = tagList();
+        if (!list) return null;
+        const known = list.map[category] ? category : "-1";
+        const base = list.map[known] && list.map[known][theme];
+        // the menu belongs to the colors of the prompt: with them off, the suggestions keep the map
+        if (!base || !activeHosts().length) return base || null;
+        const own = picked["tag:" + list.name + ":" + known];
+        if (own && own[theme]) return own[theme];
+        const contrast = window.phnColorMenu.PALETTES[palette].tagContrast;
+        return contrast ? strengthen(base, theme, contrast) : base;
     }
 
     function tagColor(phrase, theme) {
@@ -236,7 +289,7 @@ textarea.phn-on::placeholder {
         const name = plain.replace(/\s+/g, "_");
         const group = groupColors && (groupColors[name] || groupColors[plain]);
         if (group) return group[theme];
-        if (embeddingNames && embeddingNames.has(name)) return cssColor("--embedding-v1-color", theme ? "#3f6ca8" : "#8ea9d0");
+        if (embeddingNames && embeddingNames.has(name)) return colors.embedding[theme];
         if (!tagMap || !tagMap.size) return null;
         if (tagMap.has(name)) return categoryColor(tagMap.get(name), theme);
         // "@artist" (Anima); a few tags really start with @, so the full name goes first

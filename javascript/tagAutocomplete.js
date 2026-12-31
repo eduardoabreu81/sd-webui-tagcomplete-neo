@@ -1016,7 +1016,9 @@ function addResultsToList(textArea, results, tagword, resetList) {
             if (!colorGroup[cat])
                 cat = "-1";
 
-            flexDiv.style = `color: ${colorGroup[cat][mode]};`;
+            // Prompt Highlight's copy knows the colors picked in its menu, and which map a list like e621_sfw uses
+            const menuColor = window.promptHighlight?.tagColor?.(result.category, mode);
+            flexDiv.style = `color: ${menuColor || colorGroup[cat][mode]};`;
         }
 
         // Post count

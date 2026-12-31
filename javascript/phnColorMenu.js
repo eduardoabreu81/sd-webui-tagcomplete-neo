@@ -2,6 +2,7 @@
 // promptHighlight.js owns the colors: it calls mount() at every pass and hands over
 //   api.theme()             0 = dark, 1 = light
 //   api.color(kind, theme)  "#rrggbb" in use now
+//   api.tags()              { name, categories } of the tag list, or null
 //   api.choice()            { palette, colors: { palette: { kind: [dark, light] } } }
 //   api.choose(choice)      draws with it at once
 //   api.save()              promise, rejected when the WebUI did not keep it
@@ -12,25 +13,18 @@
 
     if (window.phnColorMenu) return;
 
-    // [dark theme, light theme]. A kind that is not listed keeps its default color.
+    // [dark theme, light theme]. A kind that is not listed keeps its default color. The tag colors depend on the tag
+    // list and on its map in Settings, so a palette says only the contrast they have to reach.
     const PALETTES = {
         default: { label: "Default", colors: {} },
         contrast: {
             label: "High contrast",
+            tagContrast: 7,
             colors: {
                 bracket: ["#a8dcff", "#00427a"], number: ["#ffc9a0", "#7a2e00"], edit: ["#e0ccff", "#4a1a94"],
                 keyword: ["#ffe98a", "#574000"], net: ["#c0ceff", "#1c3399"], netname: ["#f0d6ff", "#5f1290"],
                 wildcard: ["#ffd75e", "#5f4300"], variant: ["#8df0da", "#004d3f"], comment: ["#c4cad3", "#454d59"],
-                error: ["#ffaaa4", "#9b1010"],
-            },
-        },
-        colorblind: {
-            label: "Color-blind friendly",
-            colors: {
-                bracket: ["#56b4e9", "#005a8c"], number: ["#f0a030", "#8a5000"], edit: ["#e79ac4", "#8f3d6c"],
-                keyword: ["#f0e442", "#665f00"], net: ["#7fb8ff", "#0047a3"], netname: ["#f2b8d8", "#7a2f5c"],
-                wildcard: ["#ffc04d", "#7a4a00"], variant: ["#3fcfa5", "#00664a"], error: ["#ff8a50", "#a83e00"],
-                weight_up: ["#e69f00", "#e69f00"], weight_down: ["#3a9bdc", "#56b4e9"],
+                error: ["#ffaaa4", "#9b1010"], embedding: ["#c9d8ea", "#1f3f6e"],
             },
         },
     };
@@ -49,6 +43,23 @@
         ["weight_up", "Weight above 1", "1.3"],
         ["weight_down", "Weight below 1", "0.7"],
     ];
+
+    const E621 = { 0: "General", 1: "Artist", 2: "Contributor", 3: "Copyright", 4: "Character", 5: "Species", 6: "Invalid", 7: "Meta", 8: "Lore" };
+    const DANBOORU = { 0: "General", 1: "Artist", 3: "Copyright", 4: "Character", 5: "Meta", 6: "Deprecated" };
+    const CATEGORIES = {
+        danbooru: DANBOORU,
+        gelbooru: DANBOORU,
+        e621: E621,
+        // the e621 categories come after the ones of Danbooru, 7 numbers up
+        danbooru_e621_merged: {
+            ...DANBOORU, 6: "Invalid",
+            ...Object.fromEntries(Object.entries(E621).map(([n, label]) => [+n + 7, label + " (e621)"])),
+        },
+        derpibooru: {
+            0: "General", 1: "Official content", 3: "Species", 4: "Original character", 5: "Rating", 6: "Body type",
+            7: "Character", 8: "Origin", 9: "Error", 10: "Spoiler", 11: "Fan content",
+        },
+    };
 
     const ICON = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" ' +
         'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c1.5 0 2-1 1.6-2.1' +
@@ -72,7 +83,7 @@
     position: absolute;
     z-index: 1100;
     box-sizing: border-box;
-    width: 330px;
+    width: 400px;
     max-width: calc(100vw - 16px);
     padding: 12px;
     border: 1px solid var(--border-color-primary, #888);
@@ -99,12 +110,20 @@
 }
 
 #phn-menu .phn-menu-rows {
+    max-height: min(60vh, 560px);
     margin: 8px 0;
+    overflow-y: auto;
+}
+
+#phn-menu .phn-menu-title {
+    margin: 8px 4px 2px;
+    font-size: 13px;
+    font-weight: 600;
 }
 
 #phn-menu .phn-menu-row {
     display: grid;
-    grid-template-columns: 28px 1fr auto 24px;
+    grid-template-columns: 28px 1fr auto 96px 20px;
     align-items: center;
     gap: 10px;
     padding: 3px 4px;
@@ -141,6 +160,23 @@
 #phn-menu input[type="color"]::-webkit-color-swatch {
     border: 0;
     border-radius: 3px;
+}
+
+#phn-menu .phn-menu-value {
+    box-sizing: border-box;
+    width: 100%;
+    margin: 0;
+    padding: 2px 6px;
+    border: 1px solid var(--border-color-primary, #888);
+    border-radius: 4px;
+    background: var(--input-background-fill, Canvas);
+    color: inherit;
+    font: 13px var(--font-mono, monospace);
+}
+
+#phn-menu .phn-menu-value.phn-menu-bad {
+    border-color: #d33;
+    outline: 1px solid #d33;
 }
 
 #phn-menu code {
@@ -189,7 +225,7 @@
     const escapeHtml = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
     const isOpen = () => !!menu && !menu.hidden;
 
-    let api = null, menu = null, opener = null, saveTimer = 0, saveFailed = false, shownTheme = null;
+    let api = null, menu = null, opener = null, saveTimer = 0, saveFailed = false, shownTheme = null, shownTags = null;
 
     const paletteOf = (choice) => (PALETTES[choice.palette] ? choice.palette : "default");
 
@@ -235,8 +271,14 @@
         menu.querySelector("select").value = paletteOf(choice);
         for (const row of menu.querySelectorAll(".phn-menu-row")) {
             const kind = row.dataset.kind, color = api.color(kind, theme);
-            const input = row.querySelector("input"), sample = row.querySelector("code");
+            const input = row.querySelector('input[type="color"]'), sample = row.querySelector("code");
+            const value = row.querySelector(".phn-menu-value");
             if (input.value !== color) input.value = color;
+            // not while it is being typed in
+            if (value !== document.activeElement) {
+                value.value = color;
+                value.classList.remove("phn-menu-bad");
+            }
             row.classList.toggle("phn-menu-changed", !!(own[kind] && own[kind][theme]));
             if (kind.startsWith("weight_")) sample.style.backgroundColor = color + "59";   // 35%
             else sample.style.color = color;
@@ -244,6 +286,42 @@
         menu.querySelector(".phn-menu-note").textContent = saveFailed
             ? "Not saved: these colors last until the page is reloaded"
             : "Editing the " + (theme ? "light" : "dark") + " theme";
+    }
+
+    // "#0b66b0", "0b66b0", "#06b", "rgb(11, 102, 176)" or "11, 102, 176" as "#rrggbb"; null for anything else
+    function readColor(text) {
+        const value = text.trim().toLowerCase();
+        const hex = value.match(/^#?([\da-f]{3}|[\da-f]{6})$/);
+        if (hex) return "#" + (hex[1].length === 3 ? [...hex[1]].map((d) => d + d).join("") : hex[1]);
+        const rgb = value.match(/^(?:rgb\()?\s*(\d{1,3})[\s,]+(\d{1,3})[\s,]+(\d{1,3})\s*\)?$/);
+        if (!rgb || rgb.slice(1).some((v) => +v > 255)) return null;
+        return "#" + rgb.slice(1).map((v) => (+v).toString(16).padStart(2, "0")).join("");
+    }
+
+    function rowHtml([kind, label, sample]) {
+        const id = "phn-menu-" + kind.replace(/[^\w-]/g, "_");
+        return '<div class="phn-menu-row" data-kind="' + kind + '"><input type="color" id="' + id + '"><label for="' + id + '">' +
+            escapeHtml(label) + "</label><code>" + escapeHtml(sample) + '</code><input type="text" class="phn-menu-value" ' +
+            'spellcheck="false" autocomplete="off" title="#0b66b0 or 11, 102, 176" aria-label="' + label + ', as # or RGB">' +
+            '<button type="button" class="phn-menu-undo" ' +
+            'title="Back to the color of the palette" aria-label="Reset ' + label + '">\u21ba</button></div>';
+    }
+
+    // The tag rows follow the tag list chosen in Settings.
+    function buildRows() {
+        const tags = api.tags(), key = tags ? tags.name + ":" + tags.categories : "";
+        if (key === shownTags) return;
+        shownTags = key;
+        let html = ROWS.map(rowHtml).join("");
+        // the names come from the JSON in Settings
+        if (tags && /^[\w .()-]{1,60}$/.test(tags.name)) {
+            const labels = CATEGORIES[tags.name] || {};
+            const order = tags.categories.filter((c) => /^-?\d{1,3}$/.test(c)).sort((a, b) => (a < 0) - (b < 0) || a - b);
+            html += '<div class="phn-menu-title">Tags: ' + tags.name + "</div>" +
+                order.map((c) => rowHtml(["tag:" + tags.name + ":" + c, c === "-1" ? "Other" : labels[c] || "Category " + c, "tag"])).join("") +
+                rowHtml(["embedding", "Embeddings", "name"]);
+        }
+        menu.querySelector(".phn-menu-rows").innerHTML = html;
     }
 
     function build() {
@@ -255,20 +333,32 @@
         menu.innerHTML = '<select aria-label="Palette">' +
             Object.keys(PALETTES).map((name) => '<option value="' + name + '">' + PALETTES[name].label + "</option>").join("") +
             '</select><div class="phn-menu-rows">' +
-            ROWS.map(([kind, label, sample]) => '<div class="phn-menu-row" data-kind="' + kind + '"><input type="color" id="phn-menu-' + kind +
-                '"><label for="phn-menu-' + kind + '">' + label + "</label><code>" + escapeHtml(sample) +
-                '</code><button type="button" class="phn-menu-undo" title="Back to the color of the palette" aria-label="Reset ' + label +
-                '">\u21ba</button></div>').join("") +
             '</div><div class="phn-menu-foot"><span class="phn-menu-note" role="status"></span>' +
             '<button type="button" class="phn-menu-reset" title="Back to the colors of this palette, in both themes">Reset colors</button></div>';
         document.body.appendChild(menu);
 
         menu.querySelector("select").addEventListener("change", (e) => change((choice) => { choice.palette = e.target.value; }));
         menu.querySelector(".phn-menu-reset").addEventListener("click", () => change((choice) => { delete choice.colors[paletteOf(choice)]; }));
-        for (const row of menu.querySelectorAll(".phn-menu-row")) {
-            row.querySelector("input").addEventListener("input", (e) => setPicked(row.dataset.kind, e.target.value));
-            row.querySelector(".phn-menu-undo").addEventListener("click", () => setPicked(row.dataset.kind, null));
-        }
+        const rows = menu.querySelector(".phn-menu-rows");
+        rows.addEventListener("input", (e) => {
+            if (e.target.type === "color") setPicked(e.target.closest(".phn-menu-row").dataset.kind, e.target.value);
+            else e.target.classList.remove("phn-menu-bad");
+        });
+        // Enter, or leaving the field
+        rows.addEventListener("change", (e) => {
+            if (!e.target.classList.contains("phn-menu-value")) return;
+            const color = readColor(e.target.value);
+            e.target.classList.toggle("phn-menu-bad", !color);
+            if (!color) return;
+            e.target.value = color;
+            setPicked(e.target.closest(".phn-menu-row").dataset.kind, color);
+        });
+        rows.addEventListener("focusout", (e) => {
+            if (e.target.classList.contains("phn-menu-value")) setTimeout(paint);
+        });
+        rows.addEventListener("click", (e) => {
+            if (e.target.closest(".phn-menu-undo")) setPicked(e.target.closest(".phn-menu-row").dataset.kind, null);
+        });
         document.addEventListener("pointerdown", (e) => {
             if (isOpen() && !menu.contains(e.target) && !e.target.closest(".phn-menu-button")) close();
         }, true);
@@ -300,6 +390,7 @@
         opener = button;
         menu.hidden = false;
         button.setAttribute("aria-expanded", "true");
+        buildRows();
         paint();
         place();
     }
