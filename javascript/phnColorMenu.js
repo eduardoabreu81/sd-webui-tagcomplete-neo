@@ -4,7 +4,8 @@
 //   api.color(kind, theme)  "#rrggbb" in use now
 //   api.tags()              { name, categories } of the tag list, or null
 //   api.choice()            { palette, colors: { palette: { kind: [dark, light] } }, themes: { "my:Name": palette } }
-//                           a theme saved by the user is a palette named "my:...", on top of one of PALETTES
+//                           a theme saved by the user is a palette named "my:...", on top of one of PALETTES, and
+//                           a word with a color of its own is a kind named "word:..."
 //   api.choose(choice)      draws with it at once
 //   api.save()              promise, rejected when the WebUI did not keep it
 // Prompt Studio Neo and TagComplete Neo ship this file too, byte for byte (tests/copies.test.mjs).
@@ -39,7 +40,9 @@
         ["netname", "LoRA name", "style"],
         ["wildcard", "Wildcards", "__hair__"],
         ["variant", "Variants", "{a|b}"],
-        ["comment", "Comments", "# note"],
+        ["comment_hash", "Comment #", "# note"],
+        ["comment_slash", "Comment //", "// note"],
+        ["comment_block", "Comment /* */", "/* a */"],
         ["error", "Unmatched bracket", "(("],
         ["weight_up", "Weight above 1", "1.3"],
         ["weight_down", "Weight below 1", "0.7"],
@@ -187,7 +190,11 @@
 }
 
 #phn-menu .phn-menu-row label {
+    min-width: 0;
     margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     color: inherit;
     font: inherit;
     cursor: pointer;
@@ -250,8 +257,15 @@
     cursor: pointer;
 }
 
-#phn-menu .phn-menu-changed .phn-menu-undo {
+#phn-menu .phn-menu-changed .phn-menu-undo,
+#phn-menu .phn-menu-drop {
     visibility: visible;
+}
+
+#phn-menu .phn-menu-add {
+    display: flex;
+    gap: 8px;
+    margin: 4px;
 }
 
 #phn-menu .phn-menu-foot {
@@ -264,13 +278,13 @@
 
 `;
 
-    const escapeHtml = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+    const escapeHtml = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
     const isOpen = () => !!menu && !menu.hidden;
 
-    let api = null, menu = null, opener = null, saveTimer = 0, saveFailed = false, shownTheme = null, shownTags = null;
+    let api = null, menu = null, opener = null, saveTimer = 0, saveFailed = false, shownTheme = null, shownRows = null;
     let editing = 0;   // the theme whose colors are in the menu: 0 = dark, 1 = light
     let message = "";
-    const MAX_THEMES = 20;
+    const MAX_THEMES = 20, MAX_WORDS = 50;
     const BOXES = [["#1f2937", "#f3f4f6"], ["#ffffff", "#1f2937"]];   // background and text of the samples
 
     const isMine = (choice, name) => name.startsWith("my:") && Object.hasOwn(choice.themes, name);
@@ -283,9 +297,12 @@
         return choice.colors[name] || {};
     }
 
+    const wordsOf = (colors) => Object.keys(colors).filter((kind) => kind.startsWith("word:"));
+
     function change(edit) {
         const choice = api.choice();
         message = "";
+        menu.querySelector(".phn-menu-reset").dataset.sure = "";
         edit(choice);
         api.choose(choice);
         paint();
@@ -316,6 +333,7 @@
         if (!isOpen()) return;
         const choice = api.choice(), own = picked(choice), theme = editing, name = paletteOf(choice);
         shownTheme = api.theme();
+        buildRows(wordsOf(own));
         paintThemes(choice);
         menu.querySelector("select").value = name;
         menu.querySelectorAll(".phn-menu-side").forEach((side, i) => side.setAttribute("aria-pressed", String(i === theme)));
@@ -324,8 +342,9 @@
             reset.dataset.name = name;
             reset.dataset.sure = "";
         }
-        reset.textContent = !isMine(choice, name) ? "Reset colors" : reset.dataset.sure ? "Click again to delete" : "Delete theme";
-        reset.title = isMine(choice, name) ? "Delete this saved theme" : "Back to the first colors, dark and light";
+        reset.textContent = isMine(choice, name) ? (reset.dataset.sure ? "Click again to delete" : "Delete theme")
+            : reset.dataset.sure ? "Click again: removes your words" : "Reset colors";
+        reset.title = isMine(choice, name) ? "Delete this saved theme" : "Back to the first colors, dark and light, without your words";
         for (const row of menu.querySelectorAll(".phn-menu-row")) {
             const kind = row.dataset.kind, color = api.color(kind, theme);
             const input = row.querySelector('input[type="color"]'), sample = row.querySelector("code");
@@ -390,7 +409,8 @@
 
     function resetOrDelete(button) {
         const choice = api.choice(), name = paletteOf(choice);
-        if (isMine(choice, name) && !button.dataset.sure) {
+        // what was typed by hand does not go in one click
+        if ((isMine(choice, name) || wordsOf(picked(choice)).length) && !button.dataset.sure) {
             button.dataset.sure = "1";
             paint();
             return;
@@ -401,6 +421,35 @@
             next.palette = next.themes[name];
             delete next.themes[name];
         });
+    }
+
+    // A word starts with the color of WORD_COLOR in promptHighlight.js, until one is picked.
+    function addWord() {
+        const field = menu.querySelector(".phn-menu-word"), word = field.value.replace(/[\s\x00-\x1f\x7f]+/g, " ").trim();
+        const have = wordsOf(picked(api.choice()));
+        message = !word ? "Type a word or a character"
+            : have.some((kind) => kind.slice(5).toLowerCase() === word.toLowerCase()) ? "It is in the list already"
+            : have.length >= MAX_WORDS ? "There is room for " + MAX_WORDS + " words: remove one first" : "";
+        if (message) {
+            field.classList.add("phn-menu-bad");
+            field.focus();
+            paint();
+            return;
+        }
+        change((choice) => { picked(choice, true)["word:" + word] = [null, null]; });
+        focusWord();
+    }
+
+    function dropWord(kind) {
+        change((choice) => { delete picked(choice)[kind]; });
+        focusWord();
+    }
+
+    // the rows were built again
+    function focusWord() {
+        const field = menu.querySelector(".phn-menu-word");
+        field.focus({ preventScroll: true });
+        field.scrollIntoView({ block: "nearest" });
     }
 
     // "#0b66b0", "0b66b0", "#06b", "rgb(11, 102, 176)" or "11, 102, 176" as "#rrggbb"; null for anything else
@@ -422,12 +471,24 @@
             'title="Back to the color of the palette" aria-label="Reset ' + label + '">\u21ba</button></div>';
     }
 
-    // The tag rows follow the tag list chosen in Settings.
-    function buildRows() {
-        const tags = api.tags(), key = tags ? tags.name + ":" + tags.categories : "";
-        if (key === shownTags) return;
-        shownTags = key;
-        let html = ROWS.map(rowHtml).join("");
+    function wordHtml(kind, index) {
+        const id = "phn-menu-word-" + index, word = escapeHtml(kind.slice(5));
+        return '<div class="phn-menu-row" data-kind="' + escapeHtml(kind) + '"><input type="color" id="' + id + '"><label for="' + id +
+            '" title="' + word + '"><code>' + word + '</code></label><span></span><input type="text" class="phn-menu-value" ' +
+            'spellcheck="false" autocomplete="off" title="#0b66b0 or 11, 102, 176" aria-label="' + word + ', as # or RGB">' +
+            '<button type="button" class="phn-menu-undo phn-menu-drop" title="Remove from the list" aria-label="Remove ' + word +
+            '">\u00d7</button></div>';
+    }
+
+    // The words come from the palette in use, and the tag rows follow the tag list chosen in Settings.
+    function buildRows(words) {
+        const tags = api.tags(), key = JSON.stringify([words, tags && [tags.name, tags.categories]]);
+        if (key === shownRows) return;
+        shownRows = key;
+        let html = ROWS.map(rowHtml).join("") + '<div class="phn-menu-title">My words</div>' + words.map(wordHtml).join("") +
+            '<div class="phn-menu-add"><input type="text" class="phn-menu-name phn-menu-word" maxlength="40" autocomplete="off" ' +
+            'spellcheck="false" placeholder="A word or a character, like ," aria-label="Word or character to color">' +
+            '<button type="button" class="phn-menu-button-plain phn-menu-add-word">Add</button></div>';
         // the names come from the JSON in Settings
         if (tags && /^[\w .()-]{1,60}$/.test(tags.name)) {
             const labels = CATEGORIES[tags.name] || {};
@@ -489,7 +550,16 @@
             if (e.target.classList.contains("phn-menu-value")) setTimeout(paint);
         });
         rows.addEventListener("click", (e) => {
-            if (e.target.closest(".phn-menu-undo")) setPicked(e.target.closest(".phn-menu-row").dataset.kind, null);
+            if (e.target.closest(".phn-menu-add-word")) addWord();
+            if (!e.target.closest(".phn-menu-undo")) return;
+            const kind = e.target.closest(".phn-menu-row").dataset.kind;
+            if (kind.startsWith("word:")) dropWord(kind);
+            else setPicked(kind, null);
+        });
+        rows.addEventListener("keydown", (e) => {
+            if (e.key !== "Enter" || !e.target.classList.contains("phn-menu-word")) return;
+            e.preventDefault();
+            addWord();
         });
         document.addEventListener("pointerdown", (e) => {
             if (isOpen() && !menu.contains(e.target) && !e.target.closest(".phn-menu-button")) close();
@@ -526,7 +596,6 @@
         message = "";
         menu.querySelector(".phn-menu-reset").dataset.sure = "";
         askName(false);
-        buildRows();
         paint();
         place();
     }

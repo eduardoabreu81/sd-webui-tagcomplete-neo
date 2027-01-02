@@ -88,9 +88,10 @@ script_callbacks.on_ui_settings(on_ui_settings)
 # It saves by itself, without Settings. PALETTE is an option with no section: the WebUI stores it and hands it to
 # the page like any other, but Settings has no field for it, so "Apply settings" cannot write an old value over it.
 PALETTE = "tac_colorizer_palette"
-KINDS = {"bracket", "number", "edit", "keyword", "net", "netname", "wildcard", "variant", "comment", "error", "weight_up", "weight_down",
-         "embedding"}
+KINDS = {"bracket", "number", "edit", "keyword", "net", "netname", "wildcard", "variant", "comment", "comment_hash", "comment_slash",
+         "comment_block", "error", "weight_up", "weight_down", "embedding"}
 RE_TAG = re.compile(r"tag:[\w .()-]{1,60}:-?\d{1,3}")  # tag:<list>:<category>
+RE_WORD = re.compile(r"word:[^\x00-\x1f\x7f]{1,40}")  # a word with a color of its own
 RE_NAME = re.compile(r"[a-z]{1,20}")
 RE_MINE = re.compile(r"my:[^\x00-\x1f\x7f]{1,40}")  # a theme saved by the user
 RE_COLOR = re.compile(r"#[0-9a-f]{6}")
@@ -120,7 +121,7 @@ def clean_palette(data):
             raise ValueError("bad theme")
     colors = {}
     for palette, kinds in data["colors"].items():
-        if not isinstance(kinds, dict) or not all(kind in KINDS or RE_TAG.fullmatch(kind) for kind in kinds):
+        if not isinstance(kinds, dict) or not all(kind in KINDS or RE_TAG.fullmatch(kind) or RE_WORD.fullmatch(kind) for kind in kinds):
             raise ValueError("bad colors")
         if any(not isinstance(pair, list) or len(pair) != 2 for pair in kinds.values()):
             raise ValueError("bad pair")
@@ -135,7 +136,7 @@ def add_palette_route(_demo, app):
         if request.headers.get("content-type", "").split(";")[0].strip() != "application/json":
             raise HTTPException(status_code=415)
         body = await request.body()
-        if len(body) > 60000:
+        if len(body) > 250000:
             raise HTTPException(status_code=413)
         try:
             value = json.dumps(clean_palette(json.loads(body)))

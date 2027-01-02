@@ -25,12 +25,18 @@
         netname: ["#e0b8ff", "#8128b8"],
         wildcard: ["#e6b422", "#8a6300"],
         variant: ["#4fd1b5", "#00705c"],
-        comment: ["#949ca8", "#667080"],
+        comment_hash: ["#949ca8", "#667080"],
+        comment_slash: ["#949ca8", "#667080"],
+        comment_block: ["#949ca8", "#667080"],
         error: ["#ff7b72", "#c62828"],
         weight_up: ["#ff6e5a", "#ff6e5a"],
         weight_down: ["#4696ff", "#4696ff"],
         embedding: ["#b0c4de", "#2b5797"],
     };
+    // "comment" is the name of the three kinds of comment together, in the JSON and in the palettes
+    const isComment = (kind) => kind.startsWith("comment_");
+    // of a word of the user, until a color is picked for it
+    const WORD_COLOR = ["#ff94d1", "#b0107a"];
     const COPIED_STYLES = ["fontFamily", "fontSize", "fontWeight", "fontStyle", "fontStretch", "fontKerning", "fontFeatureSettings",
         "lineHeight", "letterSpacing", "wordSpacing", "textTransform", "textIndent", "textAlign", "direction", "tabSize", "wordBreak",
         "paddingTop", "paddingRight", "paddingBottom", "paddingLeft"];
@@ -80,6 +86,7 @@ textarea.phn-on::placeholder {
     const attached = new Set();
     let colorsSource = null, colors = COLORS, choice = { palette: "default", colors: {}, themes: {} };
     let palette = "default", picked = {};
+    let words = [], wordColors = [];   // the words of the user, and [dark, light] for each
     let colorMapSource = null, colorMap = null;
     const strongColors = new Map();
     let tagMap = null, tagMapSize = -1;
@@ -114,9 +121,16 @@ textarea.phn-on::placeholder {
     function readChoice() {
         const saved = parseColors(setting("palette"));
         const valid = isObject(saved) ? saved : {};
+        const byPalette = isObject(valid.colors) ? valid.colors : {};
+        // until v0.2.0 the three kinds of comment had one color
+        for (const kinds of Object.values(byPalette)) {
+            if (!isObject(kinds) || !kinds.comment) continue;
+            for (const kind of Object.keys(COLORS).filter(isComment)) kinds[kind] = kinds[kind] || [].concat(kinds.comment);
+            delete kinds.comment;
+        }
         return {
             palette: String(valid.palette || "default"),
-            colors: isObject(valid.colors) ? valid.colors : {},
+            colors: byPalette,
             themes: isObject(valid.themes) ? valid.themes : {},
         };
     }
@@ -143,8 +157,13 @@ textarea.phn-on::placeholder {
         };
         colors = {};
         for (const kind of Object.keys(COLORS)) {
-            colors[kind] = COLORS[kind].map((color, i) => at(picked[kind], i) || at(base[kind], i) || color);
+            const group = isComment(kind) ? base.comment : null;
+            colors[kind] = COLORS[kind].map((color, i) => at(picked[kind], i) || at(base[kind], i) || at(group, i) || color);
         }
+        const contrast = palettes[palette].tagContrast;
+        words = Object.keys(picked).filter((kind) => /^word:./.test(kind)).map((kind) => kind.slice(5));
+        wordColors = words.map((word) => WORD_COLOR.map((color, i) =>
+            at(picked["word:" + word], i) || (contrast ? strengthen(color, i, contrast) : color)));
     }
 
     // Any CSS color as "#rrggbb"
@@ -186,6 +205,7 @@ textarea.phn-on::placeholder {
             return document.body.classList.contains("dark") ? 0 : 1;
         },
         color(kind, theme) {
+            if (kind.startsWith("word:")) return toHex(wordColors[words.indexOf(kind.slice(5))][theme]);
             return toHex(kind.startsWith("tag:") ? categoryColor(kind.split(":").pop(), theme) : colors[kind][theme]);
         },
         // the tag list in use and its categories, or null without TagComplete Neo and Prompt Studio Neo
@@ -341,8 +361,16 @@ textarea.phn-on::placeholder {
         const phraseColors = new Map();
         const shades = [toHex(colors.weight_up[theme]), toHex(colors.weight_down[theme])];
         const parts = [];
+        const add = (start, end, style) => {
+            if (start >= end) return;
+            const last = parts[parts.length - 1];
+            if (last && last.style === style) last.text += text.slice(start, end);
+            else parts.push({ style, text: text.slice(start, end) });
+        };
+        const found = window.phnParser.findWords(text, words);
+        let next = 0;
         for (const token of tokens) {
-            let style = "";
+            let style = "", shade = "";
             if (token.kind === "text") {
                 if (tags && token.phrase) {
                     if (!phraseColors.has(token.phrase)) phraseColors.set(token.phrase, tagColor(token.phrase.value, theme));
@@ -356,13 +384,22 @@ textarea.phn-on::placeholder {
                 if (token.kind === "error") style += "text-decoration:underline wavy;";
             }
             const change = token.weight - 1;
-            if (weights && token.kind !== "comment" && !(syntax && token.kind === "hex") && Math.abs(change) > 0.001) {
+            if (weights && !isComment(token.kind) && !(syntax && token.kind === "hex") && Math.abs(change) > 0.001) {
                 const alpha = Math.min(0.1 + Math.abs(change) * 0.4, 0.45).toFixed(2);
-                style += "background-color:" + shades[change > 0 ? 0 : 1] + Math.round(alpha * 255).toString(16).padStart(2, "0") + ";";
+                shade = "background-color:" + shades[change > 0 ? 0 : 1] + Math.round(alpha * 255).toString(16).padStart(2, "0") + ";";
             }
-            const last = parts[parts.length - 1];
-            if (last && last.style === style) last.text += text.slice(token.start, token.end);
-            else parts.push({ style, text: text.slice(token.start, token.end) });
+            // a word of the user goes over any other color, but a comment, a hex color and an error stay as they are
+            let from = token.start;
+            while (next < found.length && found[next].end <= from) next++;
+            if (!isComment(token.kind) && !(syntax && (token.kind === "hex" || token.kind === "error"))) {
+                for (let k = next; k < found.length && found[k].start < token.end; k++) {
+                    const start = Math.max(found[k].start, token.start), end = Math.min(found[k].end, token.end);
+                    add(from, start, style + shade);
+                    add(start, end, "color:" + wordColors[found[k].index][theme] + ";" + shade);
+                    from = end;
+                }
+            }
+            add(from, token.end, style + shade);
         }
         return parts.map((p) => (p.style ? '<span style="' + p.style.replace(/"/g, "&quot;") + '">' + escapeHtml(p.text) + "</span>" : escapeHtml(p.text))).join("");
     }

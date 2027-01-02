@@ -25,17 +25,20 @@
     }
 
     // Forge removes /* */ first and only then cuts each line at # or //.
+    // The mask says which one took each character: an index of COMMENTS, or 0 for what is not in a comment.
+    const COMMENTS = [null, "comment_hash", "comment_slash", "comment_block"];
     function commentMask(text) {
         const mask = new Uint8Array(text.length);
         const block = /\/\*[\s\S]*?\*\//g;
         let m;
-        while ((m = block.exec(text))) mask.fill(1, m.index, m.index + m[0].length);
-        let inLine = false;
+        while ((m = block.exec(text))) mask.fill(3, m.index, m.index + m[0].length);
+        let inLine = 0;
         for (let i = 0; i < text.length; i++) {
             if (mask[i]) continue;
-            if (text[i] === "\n") inLine = false;
-            else if (text[i] === "#" || (text[i] === "/" && text[i + 1] === "/" && !mask[i + 1])) inLine = true;
-            if (inLine) mask[i] = 1;
+            if (text[i] === "\n") inLine = 0;
+            else if (!inLine && text[i] === "#") inLine = 1;
+            else if (!inLine && text[i] === "/" && text[i + 1] === "/" && !mask[i + 1]) inLine = 2;
+            mask[i] = inLine;
         }
         return mask;
     }
@@ -77,7 +80,7 @@
 
     // Returns [{ start, end, kind, weight, phrase? }], covering the whole text in order.
     // kind: text | separator | bracket | number | edit | keyword | net | netname |
-    //       wildcard | variant | comment | hex | error
+    //       wildcard | variant | comment_hash | comment_slash | comment_block | hex | error
     function parse(text, options) {
         const comments = (!options || options.comments !== false) && !isKeptLayout(text, options && options.layouts);
         const emphasis = !options || options.emphasis !== false;
@@ -108,8 +111,8 @@
         while (i < text.length) {
             if (mask[i]) {
                 let j = i;
-                while (j < text.length && mask[j]) j++;
-                push(i, j, "comment");
+                while (j < text.length && mask[j] === mask[i]) j++;
+                push(i, j, COMMENTS[mask[i]]);
                 i = j;
                 continue;
             }
@@ -227,6 +230,34 @@
         return tokens;
     }
 
+    // Where the words chosen by the user are: [{ start, end, index }], index in the list. A word is found whole, in
+    // any case, and the longest one wins. "long hair" also finds "long_hair", and "(" finds "\(" too.
+    let finder = null, finderKey = "";
+    function findWords(text, words) {
+        if (!words.length) return [];
+        const key = JSON.stringify(words);
+        if (key !== finderKey) {
+            finderKey = key;
+            const inWord = /[\p{L}\p{M}\p{N}_]/u;
+            const source = words.map((word, index) => ({ chars: [...word], index }))
+                .sort((a, b) => b.chars.length - a.chars.length)
+                .map(({ chars, index }) => {
+                    const body = chars.map((c, i) => {
+                        if ((c === " " || c === "_") && /[^\s_]/.test(chars[i - 1] || " ") && /[^\s_]/.test(chars[i + 1] || " ")) return "[ _]";
+                        return (/[()[\]{}]/.test(c) ? "\\\\?" : "") + c.replace(/[\\^$.*+?()[\]{}|/]/, "\\$&");
+                    }).join("");
+                    return (inWord.test(chars[0]) ? "(?<![\\p{L}\\p{M}\\p{N}_])" : "") + "(?<w" + index + ">" + body + ")" +
+                        (inWord.test(chars[chars.length - 1]) ? "(?![\\p{L}\\p{M}\\p{N}_])" : "");
+                }).join("|");
+            finder = new RegExp(source, "giu");
+        }
+        return Array.from(text.matchAll(finder), (m) => ({
+            start: m.index,
+            end: m.index + m[0].length,
+            index: words.findIndex((_, i) => m.groups["w" + i] !== undefined),
+        }));
+    }
+
     const root = typeof window !== "undefined" ? window : globalThis;
-    if (!root.phnParser) root.phnParser = { parse };   // first copy wins, as in promptHighlight.js
+    if (!root.phnParser) root.phnParser = { parse, findWords };   // first copy wins, as in promptHighlight.js
 })();
